@@ -9,25 +9,31 @@ import {
   Platform,
   KeyboardAvoidingView,
 } from 'react-native';
-import { Text, TextInput, Button } from 'react-native-paper';
+import { Text, Button } from 'react-native-paper';
 import { MaterialCommunityIcons as Icon } from '@expo/vector-icons';
+import * as WebBrowser from 'expo-web-browser';
+import * as Linking from 'expo-linking';
 import { useAuth } from '@hooks/useAuth';
 import { COLORS } from '@constants/theme';
 import { db } from '@config/firebase';
 import { COLLECTIONS } from '@config/firebaseCollections';
 import { COMPANY_INFO } from '@constants/companyInfo';
-import { collection, query, where, getDocs, doc, setDoc, Timestamp, getDoc, onSnapshot, limit } from 'firebase/firestore';
+import { collection, query, where, doc, setDoc, Timestamp, getDoc, onSnapshot, limit } from 'firebase/firestore';
 import { getAuth } from "firebase/auth";
 import { format } from 'date-fns';
-import * as Clipboard from 'expo-clipboard';
 import { StackNavigationProp } from '@react-navigation/stack';
 import { StudentHomeStackParamList } from '@navigation/types';
 import LoadingSpinner from '@components/common/LoadingSpinner';
 import { formatPKR } from '@utils/formatters';
+import { formatUsdFromPkr } from '@utils/currency';
+
+WebBrowser.maybeCompleteAuthSession();
 
 type FeePaymentScreenProps = {
   navigation: StackNavigationProp<StudentHomeStackParamList, 'FeePayment'>;
 };
+
+type PaymentMethodOption = 'bank' | 'paddle';
 
 const FeePaymentScreen: React.FC<FeePaymentScreenProps> = ({ navigation }) => {
   const { currentUser } = useAuth();
@@ -35,14 +41,16 @@ const FeePaymentScreen: React.FC<FeePaymentScreenProps> = ({ navigation }) => {
   const [submitting, setSubmitting] = useState(false);
   const [feeAmount, setFeeAmount] = useState<number>(0);
   const [routeName, setRouteName] = useState<string>('');
-  const [paymentStatus, setPaymentStatus] = useState<any>(null);
+  const [paymentStatus, setPaymentStatus] = useState<{
+    id: string;
+    paymentStatus?: string;
+  } | null>(null);
   
-  const [selectedMethod, setSelectedMethod] = useState<'bank' | 'easypaisa' | 'jazzcash' | null>(null);
-  const [transactionId, setTransactionId] = useState('');
-  const [mobileNumber, setMobileNumber] = useState('');
+  const [selectedMethod, setSelectedMethod] = useState<PaymentMethodOption | null>(null);
 
   const currentMonth = format(new Date(), 'yyyy-MM');
   const currentMonthDisplay = format(new Date(), 'MMMM yyyy');
+  const paymentApiUrl = process.env.EXPO_PUBLIC_PAYMENT_API_URL || 'http://localhost:3000';
 
   useEffect(() => {
     const cleanup = fetchData();
@@ -54,7 +62,6 @@ const FeePaymentScreen: React.FC<FeePaymentScreenProps> = ({ navigation }) => {
   const fetchData = async () => {
     if (!currentUser?.uid) return;
     try {
-      // 1. Fee Status Listener (Real-time)
       const feeQuery = query(
         collection(db, COLLECTIONS.FEE_PAYMENTS),
         where('studentId', '==', currentUser.uid),
@@ -70,11 +77,10 @@ const FeePaymentScreen: React.FC<FeePaymentScreenProps> = ({ navigation }) => {
         } else {
           setPaymentStatus(null);
         }
-      }, (error: any) => {
+      }, (error: { code?: string }) => {
         if (error.code === 'permission-denied') return;
       });
 
-      // 2. Fetch Route Fee Amount (One-time)
       if (currentUser.routeId) {
         const routeDoc = await getDoc(doc(db, COLLECTIONS.ROUTES, currentUser.routeId));
         if (routeDoc.exists()) {
@@ -125,48 +131,115 @@ const FeePaymentScreen: React.FC<FeePaymentScreenProps> = ({ navigation }) => {
     }
   };
 
-  const handleMobilePaymentSubmit = async () => {
-    if (!transactionId.trim() || !mobileNumber.trim()) {
-      Alert.alert('Validation Error', 'Please enter both Transaction ID and your mobile number.');
+  const handlePaddlePayment = async () => {
+    if (!currentUser?.uid) return;
+    if (!feeAmount) {
+      Alert.alert('Error', 'No fee amount found for your route.');
       return;
     }
-    if (!currentUser?.uid) return;
-    
+
     setSubmitting(true);
     try {
-      const newPaymentRef = doc(collection(db, COLLECTIONS.FEE_PAYMENTS));
-      await setDoc(newPaymentRef, {
-        paymentId: newPaymentRef.id,
-        studentId: currentUser.uid,
-        studentName: currentUser.fullName,
-        routeId: currentUser.routeId || '',
-        month: currentMonth,
-        amount: feeAmount,
-        paymentMethod: selectedMethod,
-        paymentStatus: 'submitted',
-        transactionId: transactionId,
-        submittedAt: Timestamp.now(),
+      const auth = getAuth();
+      const idToken = await auth.currentUser?.getIdToken();
+      if (!idToken) {
+        Alert.alert('Error', 'Please sign in again to pay by card.');
+        return;
+      }
+
+      const returnUrl = Linking.createURL('payment-return');
+      const createRes = await fetch(`${paymentApiUrl}/api/paddle/create-transaction`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({
+          returnUrl,
+          // Fulfillment is server-side (auto-poll). apiBase kept for older hosts only.
+          apiBase: paymentApiUrl.replace(/\/$/, ''),
+        }),
       });
-      
-      Alert.alert('Submitted!', 'Admin will verify within 24 hours.');
-      navigation.navigate('StudentHome');
-    } catch {
-      Alert.alert('Error', 'Failed to submit payment details.');
+
+      const createData: unknown = await createRes.json().catch(() => ({}));
+      if (!createRes.ok) {
+        const message =
+          typeof createData === 'object' &&
+          createData !== null &&
+          'error' in createData &&
+          typeof createData.error === 'string'
+            ? createData.error
+            : 'Failed to start card payment.';
+        throw new Error(message);
+      }
+
+      if (
+        typeof createData !== 'object' ||
+        createData === null ||
+        !('checkoutUrl' in createData) ||
+        typeof createData.checkoutUrl !== 'string'
+      ) {
+        throw new Error('Payment server returned an invalid response.');
+      }
+
+      const createdTxnId =
+        'transactionId' in createData &&
+        typeof createData.transactionId === 'string' &&
+        createData.transactionId.startsWith('txn_')
+          ? createData.transactionId
+          : '';
+
+      if (!createdTxnId) {
+        throw new Error('Payment server did not return a transaction id.');
+      }
+
+      await WebBrowser.openAuthSessionAsync(createData.checkoutUrl, returnUrl);
+
+      // Server auto-poller also fulfills; this just waits until Firestore is ready.
+      let saved = false;
+      let lastError = 'Payment is still confirming…';
+      for (let attempt = 0; attempt < 30; attempt += 1) {
+        const fulfillRes = await fetch(`${paymentApiUrl}/api/paddle/fulfill`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ transactionId: createdTxnId }),
+        });
+        const fulfillData: unknown = await fulfillRes.json().catch(() => ({}));
+        if (fulfillRes.ok) {
+          saved = true;
+          break;
+        }
+        if (
+          typeof fulfillData === 'object' &&
+          fulfillData !== null &&
+          'error' in fulfillData &&
+          typeof fulfillData.error === 'string'
+        ) {
+          lastError = fulfillData.error;
+        }
+        // 409 = not completed in Paddle yet — keep waiting
+        await new Promise((r) => setTimeout(r, 2000));
+      }
+
+      if (!saved) {
+        throw new Error(
+          `${lastError} Open Fee Payment again in a few seconds — the server is still confirming.`,
+        );
+      }
+
+      Alert.alert('Fee Paid!', 'Your card payment was verified.');
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Card payment failed.';
+      Alert.alert('Error', message);
     } finally {
       setSubmitting(false);
     }
-  };
-
-  const copyToClipboard = async (text: string) => {
-    await Clipboard.setStringAsync(text);
-    Alert.alert('Copied!', 'Account number copied to clipboard.');
   };
 
   if (loading) {
     return <LoadingSpinner />;
   }
 
-  // Success State
   if (paymentStatus?.paymentStatus === 'verified') {
     return (
       <View style={styles.stateContainer}>
@@ -185,7 +258,6 @@ const FeePaymentScreen: React.FC<FeePaymentScreenProps> = ({ navigation }) => {
     );
   }
 
-  // Pending State
   if (paymentStatus?.paymentStatus === 'submitted') {
     return (
       <View style={styles.stateContainer}>
@@ -206,7 +278,6 @@ const FeePaymentScreen: React.FC<FeePaymentScreenProps> = ({ navigation }) => {
 
   return (
     <View style={styles.container}>
-      {/* Header */}
       <View style={styles.header}>
         <TouchableOpacity style={styles.backBtn} onPress={() => navigation.goBack()}>
           <Icon name="arrow-left" size={24} color="#FFF" />
@@ -226,7 +297,6 @@ const FeePaymentScreen: React.FC<FeePaymentScreenProps> = ({ navigation }) => {
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
-        {/* Summary Card */}
         <View style={styles.summaryCard}>
           <View style={styles.summaryRow}>
             <Icon name="account" size={20} color={COLORS.textSecondary} />
@@ -241,6 +311,10 @@ const FeePaymentScreen: React.FC<FeePaymentScreenProps> = ({ navigation }) => {
             <Text style={[styles.summaryText, { color: COLORS.primary, fontWeight: '700' }]}>{formatPKR(feeAmount)}</Text>
           </View>
           <View style={styles.summaryRow}>
+            <Icon name="credit-card-outline" size={20} color={COLORS.textSecondary} />
+            <Text style={styles.summaryText}>Card charge ≈ {formatUsdFromPkr(feeAmount)}</Text>
+          </View>
+          <View style={styles.summaryRow}>
             <Icon name="calendar-alert" size={20} color="#DC2626" />
             <Text style={[styles.summaryText, { color: '#DC2626' }]}>Due: {COMPANY_INFO.FEE_DUE_DATE}</Text>
           </View>
@@ -248,11 +322,9 @@ const FeePaymentScreen: React.FC<FeePaymentScreenProps> = ({ navigation }) => {
 
         <Text style={styles.sectionTitle}>Select Payment Method</Text>
 
-        {/* Method Selection */}
         {[
-          { id: 'bank', icon: 'bank', title: 'Bank Deposit', desc: 'Generate a challan slip' },
-          { id: 'easypaisa', icon: 'cellphone', title: 'EasyPaisa', desc: 'Pay via EasyPaisa mobile account' },
-          { id: 'jazzcash', icon: 'cellphone', title: 'JazzCash', desc: 'Pay via JazzCash mobile account' },
+          { id: 'paddle' as const, icon: 'credit-card', title: 'Debit / Credit Card', desc: `Pay ${formatUsdFromPkr(feeAmount)} securely via Paddle` },
+          { id: 'bank' as const, icon: 'bank', title: 'Bank Deposit', desc: 'Generate a challan slip' },
         ].map(method => (
           <TouchableOpacity 
             key={method.id}
@@ -260,7 +332,7 @@ const FeePaymentScreen: React.FC<FeePaymentScreenProps> = ({ navigation }) => {
               styles.methodCard, 
               selectedMethod === method.id && styles.methodCardSelected
             ]}
-            onPress={() => setSelectedMethod(method.id as any)}
+            onPress={() => setSelectedMethod(method.id)}
           >
             <Icon name={method.icon} size={28} color={selectedMethod === method.id ? COLORS.primary : COLORS.textSecondary} />
             <View style={styles.methodTextContainer}>
@@ -270,7 +342,25 @@ const FeePaymentScreen: React.FC<FeePaymentScreenProps> = ({ navigation }) => {
           </TouchableOpacity>
         ))}
 
-        {/* Dynamic Actions */}
+        {selectedMethod === 'paddle' && (
+          <View style={styles.actionSection}>
+            <Text style={styles.methodDesc}>
+              Opens a secure Paddle checkout. Amount is charged in USD at 280 PKR = $1.
+            </Text>
+            <TouchableOpacity 
+              style={[styles.primaryBtn, { marginTop: 12 }]} 
+              onPress={handlePaddlePayment}
+              disabled={submitting}
+            >
+              {submitting ? (
+                <ActivityIndicator color="#FFF" />
+              ) : (
+                <Text style={styles.primaryBtnText}>Pay {formatUsdFromPkr(feeAmount)} by Card</Text>
+              )}
+            </TouchableOpacity>
+          </View>
+        )}
+
         {selectedMethod === 'bank' && (
           <View style={styles.actionSection}>
             <TouchableOpacity 
@@ -287,57 +377,6 @@ const FeePaymentScreen: React.FC<FeePaymentScreenProps> = ({ navigation }) => {
           </View>
         )}
 
-        {(selectedMethod === 'easypaisa' || selectedMethod === 'jazzcash') && (
-          <View style={styles.actionSection}>
-            <View style={styles.instructionsCard}>
-              <View style={styles.instructionHead}>
-                <Icon name="information" size={20} color={COLORS.primary} />
-                <Text style={styles.instructionTitle}>Send payment to:</Text>
-              </View>
-              <View style={styles.accountBox}>
-                <Text style={styles.accountNumber}>
-                  {selectedMethod === 'easypaisa' ? COMPANY_INFO.EASYPAISA_ACCOUNT : COMPANY_INFO.JAZZCASH_ACCOUNT}
-                </Text>
-                <TouchableOpacity onPress={() => copyToClipboard(selectedMethod === 'easypaisa' ? COMPANY_INFO.EASYPAISA_ACCOUNT : COMPANY_INFO.JAZZCASH_ACCOUNT)}>
-                  <Icon name="content-copy" size={20} color={COLORS.primary} />
-                </TouchableOpacity>
-              </View>
-              <Text style={styles.amountToSend}>Amount to send: {formatPKR(feeAmount)}</Text>
-              
-              <TextInput
-                label="Transaction ID (from SMS)"
-                value={transactionId}
-                onChangeText={setTransactionId}
-                mode="outlined"
-                style={styles.input}
-                outlineColor="#E5E7EB"
-                activeOutlineColor={COLORS.primary}
-              />
-              <TextInput
-                label={`Your ${selectedMethod === 'easypaisa' ? 'EasyPaisa' : 'JazzCash'} Number`}
-                value={mobileNumber}
-                onChangeText={setMobileNumber}
-                mode="outlined"
-                style={styles.input}
-                keyboardType="phone-pad"
-                outlineColor="#E5E7EB"
-                activeOutlineColor={COLORS.primary}
-              />
-            </View>
-
-            <TouchableOpacity 
-              style={[styles.primaryBtn, { marginTop: 16 }]} 
-              onPress={handleMobilePaymentSubmit}
-              disabled={submitting}
-            >
-              {submitting ? (
-                <ActivityIndicator color="#FFF" />
-              ) : (
-                <Text style={styles.primaryBtnText}>Submit Payment Proof</Text>
-              )}
-            </TouchableOpacity>
-          </View>
-        )}
         </ScrollView>
       </KeyboardAvoidingView>
     </View>

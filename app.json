@@ -3,6 +3,7 @@
     "name": "TOSMS",
     "slug": "tosms-mobile",
     "version": "1.0.0",
+    "scheme": "tosms",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -40,9 +41,13 @@
           "color": "#1A3C5E"
         }
       ],
-      ["@react-native-community/datetimepicker", {}],
+      [
+        "@react-native-community/datetimepicker",
+        {}
+      ],
       "expo-splash-screen",
-      "expo-status-bar"
+      "expo-status-bar",
+      "expo-web-browser"
     ],
     "extra": {
       "eas": {

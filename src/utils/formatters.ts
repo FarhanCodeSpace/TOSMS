@@ -177,3 +177,15 @@ export function getTodayDateString(): string {
 export function getMonthString(): string {
   return format(new Date(), 'yyyy-MM');
 }
+
+/** Fee payment method label for history / invoices. */
+export function formatPaymentMethod(method: string): string {
+  const map: Record<string, string> = {
+    bank_challan: 'Bank Challan',
+    bank: 'Bank Deposit',
+    easypaisa: 'EasyPaisa',
+    jazzcash: 'JazzCash',
+    paddle: 'Card (Paddle)',
+  };
+  return map[method] || method;
+}

@@ -19,7 +19,7 @@ import { StudentHomeStackParamList } from '@navigation/types';
 import LoadingSpinner from '@components/common/LoadingSpinner';
 import EmptyState from '@components/common/EmptyState';
 import StatusBadge from '@components/common/StatusBadge';
-import { formatPKR, formatMonth, formatDate } from '@utils/formatters';
+import { formatPKR, formatMonth, formatDate, formatPaymentMethod } from '@utils/formatters';
 
 type PaymentHistoryScreenProps = {
   navigation: StackNavigationProp<StudentHomeStackParamList, 'PaymentHistory'>;
@@ -117,10 +117,12 @@ const PaymentHistoryScreen: React.FC<PaymentHistoryScreenProps> = ({ navigation 
           />
         ) : (
           payments.map(payment => {
-            const isBank = payment.paymentMethod === 'bank_challan';
-            const iconName = isBank ? 'bank' : 'cellphone';
-            const iconColor = isBank ? '#3B82F6' : '#8B5CF6';
-            const methodName = isBank ? 'Bank Challan' : (payment.paymentMethod === 'easypaisa' ? 'EasyPaisa' : 'JazzCash');
+            const method = String(payment.paymentMethod || '');
+            const isBank = method === 'bank_challan' || method === 'bank';
+            const isPaddle = method === 'paddle';
+            const iconName = isBank ? 'bank' : isPaddle ? 'credit-card' : 'cellphone';
+            const iconColor = isBank ? '#3B82F6' : isPaddle ? '#059669' : '#8B5CF6';
+            const methodName = formatPaymentMethod(method);
             const monthDisplay = formatMonth(payment.month);
 
             return (
@@ -175,8 +177,7 @@ const PaymentHistoryScreen: React.FC<PaymentHistoryScreenProps> = ({ navigation 
                   <View style={styles.detailRow}>
                     <Text style={styles.detailLabel}>Method</Text>
                     <Text style={styles.detailValue}>
-                      {selectedPayment.paymentMethod === 'bank_challan' ? 'Bank Challan' : 
-                       (selectedPayment.paymentMethod === 'easypaisa' ? 'EasyPaisa' : 'JazzCash')}
+                      {formatPaymentMethod(String(selectedPayment.paymentMethod || ''))}
                     </Text>
                   </View>
                   <View style={styles.detailRow}>
@@ -185,10 +186,17 @@ const PaymentHistoryScreen: React.FC<PaymentHistoryScreenProps> = ({ navigation 
                   </View>
                   <View style={styles.detailRow}>
                     <Text style={styles.detailLabel}>
-                      {selectedPayment.paymentMethod === 'bank_challan' ? 'Challan No' : 'Transaction ID'}
+                      {(() => {
+                        const method = String(selectedPayment.paymentMethod || '');
+                        if (method === 'bank_challan' || method === 'bank') return 'Challan No';
+                        if (method === 'paddle') return 'Paddle Transaction';
+                        return 'Transaction ID';
+                      })()}
                     </Text>
                     <Text style={styles.detailValue}>
-                      {selectedPayment.paymentMethod === 'bank_challan' ? selectedPayment.challanNumber : selectedPayment.transactionId}
+                      {selectedPayment.paymentMethod === 'bank_challan' || selectedPayment.paymentMethod === 'bank'
+                        ? selectedPayment.challanNumber
+                        : selectedPayment.paddleTransactionId || selectedPayment.transactionId}
                     </Text>
                   </View>
                   <View style={styles.detailRow}>

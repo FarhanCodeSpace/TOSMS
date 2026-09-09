@@ -85,7 +85,7 @@ export interface Route {
   studentIds: string[];
   departureTime: string;
   returnTime?: string;
-  feeAmount: number;
+  feeAmount?: number;
   isActive: boolean;
   createdAt: Timestamp;
 }
@@ -258,4 +258,17 @@ export interface EarlyRideRequest {
   rejectedBy?: string[];
   createdAt: Timestamp;
   updatedAt: Timestamp;
+}
+
+export interface CompanySettings {
+  companyName: string;
+  bankName: string;
+  bankAccountTitle: string;
+  bankAccountNumber: string;
+  bankBranchCode: string;
+  bankIBAN: string;
+  easypaisaAccount: string;
+  jazzcashAccount: string;
+  feeDueDate: string;
+  monthlyFee?: number;
 }

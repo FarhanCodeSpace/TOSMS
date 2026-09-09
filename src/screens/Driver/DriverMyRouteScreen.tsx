@@ -321,7 +321,7 @@ export const DriverMyRouteScreen: React.FC<DriverMyRouteScreenProps> = ({ naviga
             </View>
             <View style={[styles.summaryItem, { borderColor: '#F5F5F5' }]}>
               <Text style={[styles.summaryCount, { color: COLORS.textSecondary }]}>{counts.notResponded}</Text>
-              <Text style={styles.summaryLabel}>Pending</Text>
+              <Text style={[styles.summaryLabel, { textAlign: 'center' }]} numberOfLines={1} adjustsFontSizeToFit>No Response</Text>
             </View>
           </View>
 

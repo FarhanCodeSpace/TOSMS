@@ -11,10 +11,10 @@ import { Text, Button, Card } from "react-native-paper";
 import { MaterialCommunityIcons as Icon } from "@expo/vector-icons";
 import { db } from "@config/firebase";
 import { COLLECTIONS } from "@config/firebaseCollections";
-import { collection, query, where, onSnapshot } from "firebase/firestore";
+import { collection, query, where, onSnapshot, getDoc, doc, limit } from "firebase/firestore";
 import { useAuth } from "@hooks/useAuth";
 import { COLORS, SPACING, FONTS } from "@constants/theme";
-import { formatDistanceToNow } from "date-fns";
+import { formatDistanceToNow, format } from "date-fns";
 import { StackScreenProps } from "@react-navigation/stack";
 import { StudentProfileStackParamList } from "@navigation/types";
 import { formatPKR } from "@utils/formatters";
@@ -36,33 +36,115 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
 }) => {
   const { currentUser, logout } = useAuth();
   const [totalRides, setTotalRides] = useState(0);
-  const [totalSpent, setTotalSpent] = useState(0);
+  const [monthlyFee, setMonthlyFee] = useState(0);
+  const [paymentStatus, setPaymentStatus] = useState<"Paid" | "Unpaid">("Unpaid");
 
   useEffect(() => {
     if (!currentUser?.uid) return;
 
-    const q = query(
-      collection(db, COLLECTIONS.BOOKINGS),
-      where("studentId", "==", currentUser.uid),
-      where("status", "==", "completed"),
+    const todayStart = new Date();
+    todayStart.setHours(0, 0, 0, 0);
+
+    const todayEnd = new Date();
+    todayEnd.setHours(23, 59, 59, 999);
+
+    const isToday = (timestamp: any) => {
+      if (!timestamp) return false;
+      const date = timestamp.toDate ? timestamp.toDate() : new Date(timestamp);
+      if (isNaN(date.getTime())) return false;
+      return date >= todayStart && date <= todayEnd;
+    };
+
+    // Query for Early Rides (which use passengerIds)
+    const earlyRidesQuery = query(
+      collection(db, COLLECTIONS.RIDES),
+      where("passengerIds", "array-contains", currentUser.uid),
+      where("status", "==", "completed")
     );
 
-    const unsubscribe = onSnapshot(
-      q,
+    let earlyRidesCount = 0;
+    let standardRidesCount = 0;
+    let totalSpentAmount = 0;
+
+    const unsubEarlyRides = onSnapshot(
+      earlyRidesQuery,
       (snap) => {
-        setTotalRides(snap.size);
-        const spent = snap.docs.reduce(
-          (sum, d) => sum + (d.data().fareAmount || 0),
-          0,
+        const todayEarlyRides = snap.docs.filter((d) =>
+          isToday(d.data().createdAt || d.data().date)
         );
-        setTotalSpent(spent);
+        earlyRidesCount = todayEarlyRides.length;
+        setTotalRides(standardRidesCount + earlyRidesCount);
       },
-      () => {
-        // silently handle stats error
-      },
+      (error) => {
+        console.error("Error fetching early rides:", error);
+      }
     );
 
-    return () => unsubscribe();
+    // Query for Standard Rides and Total Spent
+    const bookingsQuery = query(
+      collection(db, COLLECTIONS.BOOKINGS),
+      where("studentId", "==", currentUser.uid)
+    );
+
+    const unsubBookings = onSnapshot(
+      bookingsQuery,
+      (snap) => {
+        const completedBookings = snap.docs.filter(
+          (d) => d.data().status === "completed" || d.data().status === "boarded"
+        );
+        
+        const todayStandardRides = completedBookings.filter((d) => 
+          isToday(d.data().bookedAt || d.data().createdAt)
+        );
+
+        standardRidesCount = todayStandardRides.length;
+        setTotalRides(standardRidesCount + earlyRidesCount);
+      },
+      (error) => {
+        console.error("Error fetching bookings:", error);
+      }
+    );
+
+    // Fetch global fee
+    const fetchGlobalFee = async () => {
+      try {
+        const companyInfoDoc = await getDoc(doc(db, "settings", "companyInfo"));
+        if (companyInfoDoc.exists()) {
+          setMonthlyFee(companyInfoDoc.data().monthlyFee || 0);
+        }
+      } catch (error) {
+        console.error("Error fetching global fee:", error);
+      }
+    };
+    fetchGlobalFee();
+
+    // Query for current month payment status
+    const currentMonth = format(new Date(), 'yyyy-MM');
+    const feeQuery = query(
+      collection(db, COLLECTIONS.FEE_PAYMENTS),
+      where('studentId', '==', currentUser.uid),
+      where('month', '==', currentMonth),
+      limit(1)
+    );
+
+    const unsubFee = onSnapshot(feeQuery, (snapshot) => {
+      if (!snapshot.empty) {
+        const status = snapshot.docs[0].data().paymentStatus;
+        if (status === 'verified') {
+          setPaymentStatus("Paid");
+        } else {
+          setPaymentStatus("Unpaid");
+        }
+      } else {
+        setPaymentStatus("Unpaid");
+      }
+    });
+
+    return () => {
+      unsubEarlyRides();
+      unsubBookings();
+      unsubFee();
+    };
   }, [currentUser?.uid]);
 
   const handleLogout = () => {
@@ -116,8 +198,10 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
             { borderLeftWidth: 1, borderLeftColor: "#E0E0E0" },
           ]}
         >
-          <Text style={styles.statValue}>{formatPKR(totalSpent)}</Text>
-          <Text style={styles.statLabel}>Total Spent</Text>
+          <Text style={styles.statValue}>{formatPKR(monthlyFee)}</Text>
+          <View style={[styles.statusBadge, paymentStatus === "Paid" ? styles.bgSuccess : styles.bgError]}>
+            <Text style={[styles.statusBadgeText, paymentStatus === "Paid" ? styles.textSuccess : styles.textError]}>{paymentStatus}</Text>
+          </View>
         </View>
       </View>
 
@@ -222,6 +306,21 @@ const styles = StyleSheet.create({
   statBox: { flex: 1, padding: SPACING.md, alignItems: "center" },
   statValue: { fontSize: FONTS.xxl, fontWeight: "bold", color: COLORS.primary },
   statLabel: { color: COLORS.textSecondary, fontSize: FONTS.sm, marginTop: 4 },
+  statusBadge: {
+    marginTop: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 12,
+  },
+  statusBadgeText: {
+    fontSize: 11,
+    fontWeight: "700",
+    textTransform: "uppercase",
+  },
+  bgSuccess: { backgroundColor: "#F0FFF4" },
+  textSuccess: { color: "#16A34A" },
+  bgError: { backgroundColor: "#FFF5F5" },
+  textError: { color: "#DC2626" },
   menuSection: {
     marginTop: SPACING.lg,
     marginHorizontal: SPACING.md,

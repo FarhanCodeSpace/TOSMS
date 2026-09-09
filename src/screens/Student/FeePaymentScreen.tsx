@@ -90,8 +90,12 @@ const FeePaymentScreen: React.FC<FeePaymentScreenProps> = ({ navigation }) => {
       
       if (!routeSnap.empty) {
         const routeDoc = routeSnap.docs[0];
-        setFeeAmount(routeDoc.data().feeAmount || 0);
         setRouteName(routeDoc.data().routeName || '');
+      }
+
+      const companyInfoDoc = await getDoc(doc(db, "settings", "companyInfo"));
+      if (companyInfoDoc.exists()) {
+        setFeeAmount(companyInfoDoc.data().monthlyFee || 0);
       }
 
       return () => unsubscribeFee();

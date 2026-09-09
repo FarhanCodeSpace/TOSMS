@@ -46,6 +46,7 @@ const MyRouteScreen: React.FC<MyRouteScreenProps> = ({ navigation }) => {
   
   const route = myRoutes.find(r => r.routeId === selectedRouteId) || null;
   const [drivers, setDrivers] = useState<User[]>([]);
+  const [globalFee, setGlobalFee] = useState<number>(0);
   const [isLoading, setIsLoading] = useState(true);
   const [availableCount, setAvailableCount] = useState(0);
 
@@ -80,8 +81,16 @@ const MyRouteScreen: React.FC<MyRouteScreenProps> = ({ navigation }) => {
         }
       );
 
+      // Fetch global fee
+      const unsubFee = onSnapshot(doc(db, "settings", "companyInfo"), (docSnap) => {
+        if (docSnap.exists()) {
+          setGlobalFee(docSnap.data().monthlyFee || 0);
+        }
+      });
+
       return () => {
         unsubRoutes();
+        unsubFee();
       };
     }, [currentUser?.uid])
   );
@@ -348,7 +357,7 @@ const MyRouteScreen: React.FC<MyRouteScreenProps> = ({ navigation }) => {
                 <View style={styles.detailBox}>
                     <MaterialCommunityIcons name="cash" size={22} color={COLORS.primary} />
                     <Text style={styles.detailLabel}>Monthly Fee</Text>
-                    <Text style={styles.detailValue}>{formatPKR(route.feeAmount || 0)}</Text>
+                    <Text style={styles.detailValue}>{formatPKR(globalFee)}</Text>
                 </View>
             </View>
         </View>

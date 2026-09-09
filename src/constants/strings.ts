@@ -3,7 +3,7 @@
  */
 export const APP_STRINGS = {
   APP_NAME: 'TOSMS',
-  APP_TAGLINE: 'Smart Transport Management yuku',
+  APP_TAGLINE: 'Smart Transport Management',
 
   NO_ROUTE_ASSIGNED: 'No route assigned yet. Please contact admin.',
   NO_DRIVER_ASSIGNED: 'No driver assigned to this route yet.',

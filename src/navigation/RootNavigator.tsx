@@ -4,8 +4,8 @@ import { useAuth } from "@hooks/useAuth";
 import { AuthNavigator } from "./AuthNavigator";
 import { StudentNavigator } from "./StudentNavigator";
 import { DriverNavigator } from "./DriverNavigator";
-import { DriverProfileSetupScreen } from "@screens/Auth";
-import { DriverPendingScreen } from "@screens/Shared";
+import { DriverProfileSetupScreen, StudentProfileSetupScreen } from "@screens/Auth";
+import { PendingApprovalScreen } from "@screens/Shared";
 import { COLORS } from "@constants/theme";
 import {
   registerForPushNotifications,
@@ -66,16 +66,27 @@ export const RootNavigator = () => {
       if (!currentUser.profileComplete) {
         return <DriverProfileSetupScreen key="driver-setup" />;
       }
-      if (!currentUser.approved || currentUser.approved === false) {
-        return <DriverPendingScreen key="driver-pending" />;
+      if (!currentUser.approved) {
+        return <PendingApprovalScreen key="driver-pending" />;
       }
-      if (currentUser.approved === true && currentUser.status === "active") {
+      if (currentUser.approved === true && (currentUser.status === "active" || currentUser.status === "approved")) {
         return <DriverNavigator key="driver-approved" />;
       }
-      return <DriverPendingScreen key="driver-fallback-pending" />;
+      return <PendingApprovalScreen key="driver-fallback-pending" />;
     }
 
-    return <StudentNavigator key="student" />;
+    if (currentUser.role === "student") {
+      if (!currentUser.profileComplete) {
+        return <StudentProfileSetupScreen key="student-setup" />;
+      }
+      if (!currentUser.approved) {
+        return <PendingApprovalScreen key="student-pending" />;
+      }
+      return <StudentNavigator key="student-approved" />;
+    }
+
+    // Default fallback
+    return <AuthNavigator key="fallback" />;
   };
 
   return (

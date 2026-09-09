@@ -16,10 +16,18 @@ import { AuthProvider } from "./src/context/AuthContext";
 import { RootNavigator } from "./src/navigation/RootNavigator";
 import { navigationRef } from "./src/navigation/navigationRef";
 import { COLORS } from "./src/constants/theme";
+import { LogBox } from 'react-native';
+
+LogBox.ignoreLogs(['Background location is limited in Expo Go']);
 
 const { LightTheme } = adaptNavigationTheme({
   reactNavigationLight: NavigationDefaultTheme,
 });
+
+const CombinedTheme = {
+  ...LightTheme,
+  fonts: NavigationDefaultTheme.fonts,
+};
 
 const theme = {
   ...MD3LightTheme,
@@ -43,9 +51,10 @@ export default function App() {
     <SafeAreaProvider>
       <GestureHandlerRootView style={{ flex: 1 }}>
         <AuthProvider>
+          {/* @ts-ignore */}
           <StatusBar style="dark" backgroundColor="transparent" />
           <PaperProvider theme={theme}>
-            <NavigationContainer ref={navigationRef} theme={LightTheme}>
+            <NavigationContainer ref={navigationRef} theme={CombinedTheme as any}>
               <RootNavigator />
             </NavigationContainer>
           </PaperProvider>

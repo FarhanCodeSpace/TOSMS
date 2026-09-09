@@ -1,5 +1,5 @@
 export type AuthStackParamList = {
-  Login: { successMessage?: string; email?: string } | undefined;
+  Login: { successMessage?: string; email?: string; requireVerification?: boolean } | undefined;
   Register: undefined;
   ForgotPassword: undefined;
   DriverProfileSetup: undefined;
@@ -8,6 +8,7 @@ export type AuthStackParamList = {
 
 export type StudentHomeStackParamList = {
   StudentHome: undefined;
+  QuickRide: undefined;
   MyRoute: { routeId: string };
   FeePayment: undefined;
   ChallanView: { challanId: string };
@@ -17,6 +18,9 @@ export type StudentHomeStackParamList = {
   Review: { rideId: string; driverId: string; driverName: string };
   ChallanDeposit: { challanId: string; challanNumber: string };
   PaymentHistory: undefined;
+  EarlyRideWaiting: { requestId: string };
+  RideDetail: { rideId: string };
+  SeatSelection: { rideId: string; fareAmount: number };
 };
 
 export type StudentMyRouteStackParamList = {
@@ -38,6 +42,7 @@ export type StudentProfileStackParamList = {
 export type StudentTabParamList = {
   HomeTab: undefined;
   MyRouteTab: undefined;
+  QuickRideTab: undefined;
   MyRidesTab: undefined;
   ProfileTab: undefined;
 };
@@ -50,6 +55,7 @@ export type DriverHomeStackParamList = {
   RideSummary: { rideId: string };
   TodayStudents: { routeId: string; date: string };
   DriverProfile: undefined;
+  CreateRide: undefined;
 };
 
 export type DriverMyRouteStackParamList = {
@@ -69,6 +75,7 @@ export type DriverProfileStackParamList = {
 export type DriverTabParamList = {
   HomeTab: undefined;
   MyRouteTab: undefined;
+  QuickRideTab: undefined;
   ActiveRideTab: undefined;
   StudentsTab: { routeId?: string; date?: string };
   ProfileTab: undefined;

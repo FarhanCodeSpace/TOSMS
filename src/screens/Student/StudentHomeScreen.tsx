@@ -33,13 +33,51 @@ import {
 import { StackNavigationProp } from "@react-navigation/stack";
 import { StudentHomeStackParamList } from "@navigation/types";
 import { StatusBar } from "expo-status-bar";
+import { isRideVisibleToStudent } from "@utils/rideVisibility";
+import { getRouteStops } from "@utils/routeStops";
+
+import { useStudentReviews } from "@hooks/useStudentReviews";
 
 const StudentHomeScreen: React.FC<{
   navigation: StackNavigationProp<StudentHomeStackParamList, "StudentHome">;
 }> = ({ navigation }) => {
   const { currentUser } = useAuth();
-  const [myRoute, setMyRoute] = useState<any>(null);
-  const [todayRide, setTodayRide] = useState<any>(null);
+  const { hasReviewedRide, isLoadingReviews } = useStudentReviews(currentUser?.uid);
+
+  const formatRideTime = (value: any): string => {
+    if (!value) return "";
+    try {
+      if (typeof value === "string") {
+        if (/^\d{1,2}:\d{2}/.test(value)) {
+          const [hoursStr, minutesStr] = value.split(':');
+          let hours = parseInt(hoursStr, 10);
+          const ampm = hours >= 12 ? 'PM' : 'AM';
+          hours = hours % 12;
+          hours = hours ? hours : 12;
+          return `${hours}:${minutesStr} ${ampm}`;
+        }
+      }
+      if (typeof value.toDate === "function") {
+        return format(value.toDate(), "h:mm a");
+      }
+      const date = value instanceof Date ? value : new Date(value);
+      return isNaN(date.getTime()) ? String(value) : format(date, "h:mm a");
+    } catch {
+      return String(value);
+    }
+  };
+
+  const getRideTimeDisplay = (ride: any) => {
+    const dep = ride.departureTime ? formatRideTime(ride.departureTime) : "";
+    const ret = ride.returnTime ? formatRideTime(ride.returnTime) : "";
+    
+    if (dep && ret) return `Dep: ${dep} • Ret: ${ret}`;
+    if (dep) return `Dep: ${dep}`;
+    if (ret) return `Ret: ${ret}`;
+    return "Time TBD";
+  };
+  const [myRoutes, setMyRoutes] = useState<any[]>([]);
+  const [todayRides, setTodayRides] = useState<any[]>([]);
   const [feeStatus, setFeeStatus] = useState<
     "pending" | "submitted" | "verified"
   >("pending");
@@ -62,17 +100,20 @@ const StudentHomeScreen: React.FC<{
       // 1. Route Listener
       const routeQuery = query(
         collection(db, COLLECTIONS.ROUTES),
-        where("studentIds", "array-contains", currentUser.uid),
-        limit(1),
+        where("studentIds", "array-contains", currentUser.uid)
       );
       const unsubscribeRoute = onSnapshot(
         routeQuery,
         (snapshot) => {
           if (!auth.currentUser) return;
           if (!snapshot.empty) {
-            setMyRoute({ id: snapshot.docs[0].id, ...snapshot.docs[0].data() });
+            const routesData = snapshot.docs.map((doc) => ({
+              id: doc.id,
+              ...doc.data(),
+            }));
+            setMyRoutes(routesData);
           } else {
-            setMyRoute(null);
+            setMyRoutes([]);
           }
         },
         (error: any) => {
@@ -81,33 +122,68 @@ const StudentHomeScreen: React.FC<{
         },
       );
 
-      // 2. Today's Ride Listener
-      let unsubscribeRide = () => {};
-      if (currentUser.routeId) {
-        const rideQuery = query(
-          collection(db, COLLECTIONS.RIDES),
-          where("routeId", "==", currentUser.routeId),
-          where("status", "in", ["scheduled", "active", "completed"]),
-        );
-        unsubscribeRide = onSnapshot(
-          rideQuery,
-          (snapshot) => {
-            if (!auth.currentUser) return;
-            const todayStr = getPakistanTodayString();
-            const activeRide = snapshot.docs.find(
-              (doc) => doc.data().date === todayStr,
-            );
-            setTodayRide(
-              activeRide
-                ? { rideId: activeRide.id, ...activeRide.data() }
-                : null,
-            );
-          },
-          (error: any) => {
-            if (error.code === "permission-denied") return;
-            console.error("Ride listener error:", error);
-          },
-        );
+      // 2. Today's Rides Listener
+      let unsubscribeRideFns: (() => void)[] = [];
+      if (myRoutes.length > 0) {
+        const routeIds = myRoutes.map(r => r.id);
+        const chunkArray = (arr: string[], size: number) =>
+          Array.from({ length: Math.ceil(arr.length / size) }, (v, i) =>
+            arr.slice(i * size, i * size + size)
+          );
+        
+        const routeIdChunks = chunkArray(routeIds, 10);
+        let allRidesMap = new Map();
+
+        routeIdChunks.forEach(chunk => {
+          const rideQuery = query(
+            collection(db, COLLECTIONS.RIDES),
+            where("routeId", "in", chunk),
+            where("status", "in", ["scheduled", "active", "completed"]),
+          );
+
+          const unsub = onSnapshot(
+            rideQuery,
+            (snapshot) => {
+              if (!auth.currentUser) return;
+              const todayStr = getPakistanTodayString();
+
+              snapshot.docChanges().forEach((change) => {
+                const rData = change.doc.data();
+                if (change.type === "removed") {
+                  allRidesMap.delete(change.doc.id);
+                } else if (
+                  rData.date === todayStr &&
+                  rData.source !== "earlyRideSharing" &&
+                  !rData.earlyRideRequestId &&
+                  isRideVisibleToStudent(rData, currentUser.uid)
+                ) {
+                  allRidesMap.set(change.doc.id, { rideId: change.doc.id, ...rData });
+                } else {
+                  allRidesMap.delete(change.doc.id);
+                }
+              });
+
+              let rides = Array.from(allRidesMap.values());
+              rides.sort((a, b) => {
+                const priority: any = { active: 3, scheduled: 2, completed: 1 };
+                const pA = priority[a.status] || 0;
+                const pB = priority[b.status] || 0;
+                if (pA !== pB) return pB - pA;
+                const timeA = a.departureTime || "23:59";
+                const timeB = b.departureTime || "23:59";
+                return timeA.localeCompare(timeB);
+              });
+              setTodayRides(rides);
+            },
+            (error: any) => {
+              if (error.code === "permission-denied") return;
+              console.error("Ride listener error:", error);
+            }
+          );
+          unsubscribeRideFns.push(unsub);
+        });
+      } else {
+        setTodayRides([]);
       }
 
       // 3. Fee Status Listener
@@ -156,7 +232,7 @@ const StudentHomeScreen: React.FC<{
       const next7Days = Array.from({ length: 7 }, (_, i) => {
         const d = new Date(
           new Date(getPakistanTodayString() + "T00:00:00").getTime() +
-            i * 24 * 60 * 60 * 1000,
+          i * 24 * 60 * 60 * 1000,
         );
         return d.toISOString().split("T")[0];
       });
@@ -184,16 +260,17 @@ const StudentHomeScreen: React.FC<{
       setIsLoading(false);
       return () => {
         unsubscribeRoute();
-        unsubscribeRide();
+        unsubscribeRideFns.forEach(unsub => unsub());
         unsubscribeFee();
         unsubscribeAvail();
         unsubscribeWeek();
       };
-    }, [currentUser?.uid, currentUser.routeId, tomorrowStr]),
+    }, [currentUser?.uid, myRoutes.map(r => r.id).join(","), tomorrowStr]),
   );
 
   useEffect(() => {
-    if (todayRide?.status === "active") {
+    const hasActive = todayRides.some(r => r.status === "active");
+    if (hasActive) {
       Animated.loop(
         Animated.sequence([
           Animated.timing(pulseAnim, {
@@ -223,7 +300,7 @@ const StudentHomeScreen: React.FC<{
       pulseAnim.setValue(1);
       spinAnim.setValue(0);
     }
-  }, [todayRide?.status]);
+  }, [todayRides]);
 
   const spin = spinAnim.interpolate({
     inputRange: [0, 1],
@@ -287,21 +364,14 @@ const StudentHomeScreen: React.FC<{
           <View style={styles.statsRow}>
             <View style={styles.statsCol}>
               <Text style={styles.statsValue} numberOfLines={1}>
-                {myRoute?.routeName
-                  ? myRoute.routeName.split(" —")[0] ||
-                    myRoute.routeName.split(" -")[0]
+                {myRoutes.length > 1
+                  ? "Multiple Routes"
+                  : myRoutes.length === 1 && myRoutes[0].routeName
+                  ? myRoutes[0].routeName.split(" —")[0] ||
+                    myRoutes[0].routeName.split(" -")[0]
                   : "—"}
               </Text>
               <Text style={styles.statsLabel}>Route</Text>
-            </View>
-            <View style={styles.divider} />
-            <View style={styles.statsCol}>
-              <Text style={styles.statsValue} numberOfLines={1}>
-                {currentUser?.pickupStop
-                  ? currentUser.pickupStop.split(" ")[0]
-                  : "—"}
-              </Text>
-              <Text style={styles.statsLabel}>Pickup</Text>
             </View>
             <View style={styles.divider} />
             <View style={styles.statsCol}>
@@ -407,30 +477,6 @@ const StudentHomeScreen: React.FC<{
               </TouchableOpacity>
             )}
 
-            {/* My Route Mini Card */}
-            <TouchableOpacity
-              style={[styles.miniCard, styles.whiteMiniCard]}
-              onPress={() => navigation.navigate("MyRouteTab" as any)}
-            >
-              <View style={styles.miniCardHeader}>
-                <MaterialCommunityIcons
-                  name="map-marker-path"
-                  size={16}
-                  color={COLORS.primary}
-                />
-                <Text style={[styles.miniCardTitle, { color: COLORS.primary }]}>
-                  My Route
-                </Text>
-              </View>
-              <Text style={styles.routeText} numberOfLines={1}>
-                {myRoute?.routeName
-                  ? myRoute.routeName.split(" —")[0] ||
-                    myRoute.routeName.split(" -")[0]
-                  : "No Route"}
-              </Text>
-              <Text style={styles.miniCardSub}>View details</Text>
-            </TouchableOpacity>
-
             {/* Fee Mini Card */}
             <TouchableOpacity
               style={[
@@ -507,6 +553,45 @@ const StudentHomeScreen: React.FC<{
             </TouchableOpacity>
           </ScrollView>
 
+          {/* ── My Routes Section ── */}
+          {myRoutes.length > 0 && (
+            <View style={styles.sectionPadding}>
+              <Text style={styles.sectionTitle}>{myRoutes.length > 1 ? "My Routes" : "My Route"}</Text>
+              {myRoutes.map((route, index) => {
+                const stops = getRouteStops(currentUser, route.id);
+                return (
+                  <View key={route.id} style={[styles.routeCard, index > 0 && { marginTop: 12 }]}>
+                    <View style={styles.routeCardHeader}>
+                      <MaterialCommunityIcons name="bus-side" size={20} color={COLORS.primary} />
+                      <Text style={styles.routeCardTitle}>{route.routeName || route.name || "Route"}</Text>
+                    </View>
+                    <View style={styles.routeStopsContainer}>
+                      <View style={styles.routeStopRow}>
+                        <View style={styles.stopIconContainer}>
+                          <MaterialCommunityIcons name="map-marker" size={16} color="#16A34A" />
+                        </View>
+                        <View style={styles.stopTextContainer}>
+                          <Text style={styles.stopLabel}>Pickup</Text>
+                          <Text style={styles.stopValue}>{stops.pickupStop || "Not assigned"}</Text>
+                        </View>
+                      </View>
+                      <View style={styles.stopConnector} />
+                      <View style={styles.routeStopRow}>
+                        <View style={styles.stopIconContainer}>
+                          <MaterialCommunityIcons name="map-marker-check" size={16} color="#DC2626" />
+                        </View>
+                        <View style={styles.stopTextContainer}>
+                          <Text style={styles.stopLabel}>Drop</Text>
+                          <Text style={styles.stopValue}>{stops.dropStop || "Not assigned"}</Text>
+                        </View>
+                      </View>
+                    </View>
+                  </View>
+                );
+              })}
+            </View>
+          )}
+
           {/* ── Upcoming Availability Section ── */}
           <View style={styles.sectionPadding}>
             <Text style={styles.sectionTitle}>This Week</Text>
@@ -553,232 +638,282 @@ const StudentHomeScreen: React.FC<{
             </ScrollView>
           </View>
 
-          {/* ── Today's Ride Section (Moved to Bottom) ── */}
+          {/* ── Today's Rides Section (Moved to Bottom) ── */}
           <View style={styles.sectionPadding}>
-            <Text style={styles.sectionTitle}>Today's Ride</Text>
+            <Text style={styles.sectionTitle}>Today's Rides</Text>
             <View style={styles.todayCardWrapper}>
-              {!todayRide ? (
+              {todayRides.length === 0 ? (
                 <View style={styles.noRideCard}>
                   <MaterialCommunityIcons
                     name="bus-clock"
                     size={36}
                     color="#D1D5DB"
                   />
-                  <Text style={styles.noRideTitle}>No ride today</Text>
+                  <Text style={styles.noRideTitle}>No rides today</Text>
                   <Text style={styles.noRideSub}>
-                    Your driver hasn't scheduled a ride yet
+                    Your driver hasn't scheduled any rides yet
                   </Text>
                 </View>
-              ) : todayRide.status === "scheduled" ? (
-                <View style={styles.rideStateCard}>
-                  <View
-                    style={[
-                      styles.rideAccentBar,
-                      { backgroundColor: "#F59E0B" },
-                    ]}
-                  />
-                  <View style={styles.rideTopRow}>
-                    <Text style={styles.rideCardTitle}>
-                      {todayRide.routeName}
-                    </Text>
-                    <View
-                      style={[
-                        styles.rideStatusPill,
-                        { backgroundColor: "#FFF9E6" },
-                      ]}
-                    >
-                      <Text
-                        style={[styles.rideStatusText, { color: "#92400E" }]}
-                      >
-                        Scheduled
-                      </Text>
-                    </View>
-                  </View>
-                  <View style={styles.rideMiddleRow}>
-                    <View style={styles.rideInfoItem}>
-                      <MaterialCommunityIcons
-                        name="clock-outline"
-                        size={14}
-                        color={COLORS.textSecondary}
-                      />
-                      <Text style={styles.rideInfoText}>
-                        {todayRide.departureTime}
-                      </Text>
-                    </View>
-                    <View style={styles.rideInfoItem}>
-                      <MaterialCommunityIcons
-                        name="account"
-                        size={14}
-                        color={COLORS.textSecondary}
-                      />
-                      <Text style={styles.rideInfoText}>
-                        {todayRide.driverName}
-                      </Text>
-                    </View>
-                  </View>
-                  <TouchableOpacity
-                    style={[
-                      styles.rideActionBtn,
-                      { backgroundColor: COLORS.primary },
-                    ]}
-                    onPress={() =>
-                      navigation.navigate("TrackRide", {
-                        rideId: todayRide.rideId,
-                      })
-                    }
-                  >
-                    <MaterialCommunityIcons
-                      name="map-marker-path"
-                      size={16}
-                      color="white"
-                    />
-                    <Text style={styles.rideActionBtnText}>Track Ride</Text>
-                  </TouchableOpacity>
-                </View>
-              ) : todayRide.status === "active" ? (
-                <View style={styles.rideStateCard}>
-                  <View
-                    style={[
-                      styles.rideAccentBar,
-                      { backgroundColor: "#16A34A" },
-                    ]}
-                  />
-                  <View style={styles.rideTopRow}>
-                    <Text style={styles.rideCardTitle}>
-                      {todayRide.routeName}
-                    </Text>
-                    <View
-                      style={[
-                        styles.rideStatusPill,
-                        {
-                          backgroundColor: "#16A34A",
-                          flexDirection: "row",
-                          gap: 6,
-                        },
-                      ]}
-                    >
-                      <Animated.View
-                        style={[styles.liveDot, { opacity: pulseAnim }]}
-                      />
-                      <Text
-                        style={[
-                          styles.rideStatusText,
-                          { color: "white", letterSpacing: 0.5 },
-                        ]}
-                      >
-                        LIVE
-                      </Text>
-                    </View>
-                  </View>
-                  <View style={styles.rideMiddleRow}>
-                    <View style={styles.rideInfoItem}>
-                      <MaterialCommunityIcons
-                        name="account"
-                        size={14}
-                        color={COLORS.textSecondary}
-                      />
-                      <Text style={styles.rideInfoText}>
-                        {todayRide.driverName}
-                      </Text>
-                    </View>
-                  </View>
-                  <TouchableOpacity
-                    style={[
-                      styles.rideActionBtn,
-                      { backgroundColor: "#16A34A" },
-                    ]}
-                    onPress={() =>
-                      navigation.navigate("TrackRide", {
-                        rideId: todayRide.rideId,
-                      })
-                    }
-                  >
-                    <Animated.View style={{ transform: [{ rotate: spin }] }}>
-                      <MaterialCommunityIcons
-                        name="navigation"
-                        size={16}
-                        color="white"
-                      />
-                    </Animated.View>
-                    <Text style={styles.rideActionBtnText}>Track Now</Text>
-                  </TouchableOpacity>
-                </View>
-              ) : todayRide.status === "completed" ? (
-                <View style={styles.rideStateCard}>
-                  <View
-                    style={[
-                      styles.rideAccentBar,
-                      { backgroundColor: "#9CA3AF" },
-                    ]}
-                  />
-                  <View style={styles.rideTopRow}>
-                    <Text style={[styles.rideCardTitle, { color: "#6B7280" }]}>
-                      {todayRide.routeName}
-                    </Text>
-                    <View
-                      style={[
-                        styles.rideStatusPill,
-                        {
-                          backgroundColor: "#F3F4F6",
-                          borderWidth: 1,
-                          borderColor: "#E5E7EB",
-                        },
-                      ]}
-                    >
-                      <Text
-                        style={[styles.rideStatusText, { color: "#6B7280" }]}
-                      >
-                        Completed
-                      </Text>
-                    </View>
-                  </View>
-                  <View style={styles.rideMiddleRow}>
-                    <View style={styles.rideInfoItem}>
-                      <MaterialCommunityIcons
-                        name="check-circle"
-                        size={14}
-                        color="#16A34A"
-                      />
-                      <Text
-                        style={[
-                          styles.rideInfoText,
-                          { color: "#16A34A", fontWeight: "600" },
-                        ]}
-                      >
-                        Ride completed
-                      </Text>
-                    </View>
-                    <View style={styles.rideInfoItem}>
-                      <MaterialCommunityIcons
-                        name="calendar-check"
-                        size={14}
-                        color={COLORS.textSecondary}
-                      />
-                      <Text style={styles.rideInfoText}>
-                        {todayRide.date
-                          ? format(new Date(todayRide.date), "MMM d, yyyy")
-                          : format(new Date(), "MMM d, yyyy")}
-                      </Text>
-                    </View>
-                  </View>
-                  <TouchableOpacity
-                    style={[
-                      styles.rideActionBtn,
-                      { backgroundColor: "#9CA3AF", marginTop: 16 },
-                    ]}
-                    disabled={true}
-                  >
-                    <MaterialCommunityIcons
-                      name="bus-stop"
-                      size={16}
-                      color="white"
-                    />
-                    <Text style={styles.rideActionBtnText}>
-                      Arrived at Destination
-                    </Text>
-                  </TouchableOpacity>
-                </View>
-              ) : null}
+              ) : (
+                todayRides.map((ride) => {
+                  if (ride.status === "scheduled") {
+                    return (
+                      <View key={ride.rideId} style={[styles.rideStateCard, { marginBottom: 16 }]}>
+                        <View
+                          style={[
+                            styles.rideAccentBar,
+                            { backgroundColor: "#2196F3" },
+                          ]}
+                        />
+                        <View style={styles.rideTopRow}>
+                          <Text style={styles.rideCardTitle}>
+                            {ride.routeName}
+                          </Text>
+                          <View
+                            style={[
+                              styles.rideStatusPill,
+                              { backgroundColor: "rgba(33, 150, 243, 0.1)" },
+                            ]}
+                          >
+                            <Text
+                              style={[styles.rideStatusText, { color: "#2196F3" }]}
+                            >
+                              Scheduled
+                            </Text>
+                          </View>
+                        </View>
+                        <View style={styles.rideMiddleRow}>
+                          <View style={styles.rideInfoItem}>
+                            <MaterialCommunityIcons
+                              name="clock-outline"
+                              size={14}
+                              color={COLORS.textSecondary}
+                            />
+                            <Text style={styles.rideInfoText}>
+                              {getRideTimeDisplay(ride)}
+                            </Text>
+                          </View>
+                          <View style={styles.rideInfoItem}>
+                            <MaterialCommunityIcons
+                              name="account"
+                              size={14}
+                              color={COLORS.textSecondary}
+                            />
+                            <Text style={styles.rideInfoText}>
+                              {ride.driverName}
+                            </Text>
+                          </View>
+                        </View>
+                        <TouchableOpacity
+                          style={[
+                            styles.rideActionBtn,
+                            { backgroundColor: COLORS.primary },
+                          ]}
+                          onPress={() =>
+                            navigation.navigate("TrackRide", {
+                              rideId: ride.rideId,
+                            })
+                          }
+                        >
+                          <MaterialCommunityIcons
+                            name="map-marker-path"
+                            size={16}
+                            color="white"
+                          />
+                          <Text style={styles.rideActionBtnText}>Track Ride</Text>
+                        </TouchableOpacity>
+                      </View>
+                    );
+                  } else if (ride.status === "active") {
+                    return (
+                      <View key={ride.rideId} style={[styles.rideStateCard, { marginBottom: 16 }]}>
+                        <View
+                          style={[
+                            styles.rideAccentBar,
+                            { backgroundColor: "#16A34A" },
+                          ]}
+                        />
+                        <View style={styles.rideTopRow}>
+                          <Text style={styles.rideCardTitle}>
+                            {ride.routeName}
+                          </Text>
+                          <View
+                            style={[
+                              styles.rideStatusPill,
+                              {
+                                backgroundColor: "#16A34A",
+                                flexDirection: "row",
+                                gap: 6,
+                              },
+                            ]}
+                          >
+                            <Animated.View
+                              style={[styles.liveDot, { opacity: pulseAnim }]}
+                            />
+                            <Text
+                              style={[
+                                styles.rideStatusText,
+                                { color: "white", letterSpacing: 0.5 },
+                              ]}
+                            >
+                              LIVE
+                            </Text>
+                          </View>
+                        </View>
+                        <View style={styles.rideMiddleRow}>
+                          <View style={styles.rideInfoItem}>
+                            <MaterialCommunityIcons
+                              name="clock-outline"
+                              size={14}
+                              color={COLORS.textSecondary}
+                            />
+                            <Text style={styles.rideInfoText}>
+                              {getRideTimeDisplay(ride)}
+                            </Text>
+                          </View>
+                          <View style={styles.rideInfoItem}>
+                            <MaterialCommunityIcons
+                              name="account"
+                              size={14}
+                              color={COLORS.textSecondary}
+                            />
+                            <Text style={styles.rideInfoText}>
+                              {ride.driverName}
+                            </Text>
+                          </View>
+                        </View>
+                        <TouchableOpacity
+                          style={[
+                            styles.rideActionBtn,
+                            { backgroundColor: "#16A34A" },
+                          ]}
+                          onPress={() =>
+                            navigation.navigate("TrackRide", {
+                              rideId: ride.rideId,
+                            })
+                          }
+                        >
+                          <Animated.View style={{ transform: [{ rotate: spin }] }}>
+                            <MaterialCommunityIcons
+                              name="navigation"
+                              size={16}
+                              color="white"
+                            />
+                          </Animated.View>
+                          <Text style={styles.rideActionBtnText}>Track Now</Text>
+                        </TouchableOpacity>
+                      </View>
+                    );
+                  } else if (ride.status === "completed") {
+                    return (
+                      <View key={ride.rideId} style={[styles.rideStateCard, { marginBottom: 16 }]}>
+                        <View
+                          style={[
+                            styles.rideAccentBar,
+                            { backgroundColor: "#4CAF50" },
+                          ]}
+                        />
+                        <View style={styles.rideTopRow}>
+                          <Text style={[styles.rideCardTitle, { color: "#6B7280" }]}>
+                            {ride.routeName}
+                          </Text>
+                          <View
+                            style={[
+                              styles.rideStatusPill,
+                              {
+                                backgroundColor: "rgba(76, 175, 80, 0.1)",
+                              },
+                            ]}
+                          >
+                            <Text
+                              style={[styles.rideStatusText, { color: "#4CAF50" }]}
+                            >
+                              Completed
+                            </Text>
+                          </View>
+                        </View>
+                        <View style={styles.rideMiddleRow}>
+                          <View style={styles.rideInfoItem}>
+                            <MaterialCommunityIcons
+                              name="check-circle"
+                              size={14}
+                              color="#16A34A"
+                            />
+                            <Text
+                              style={[
+                                styles.rideInfoText,
+                                { color: "#16A34A", fontWeight: "600" },
+                              ]}
+                            >
+                              Ride completed
+                            </Text>
+                          </View>
+                          <View style={styles.rideInfoItem}>
+                            <MaterialCommunityIcons
+                              name="calendar-check"
+                              size={14}
+                              color={COLORS.textSecondary}
+                            />
+                            <Text style={styles.rideInfoText}>
+                              {ride.date
+                                ? format(new Date(ride.date), "MMM d, yyyy")
+                                : format(new Date(), "MMM d, yyyy")}
+                            </Text>
+                          </View>
+                        </View>
+
+                        {!hasReviewedRide(ride.rideId) && !isLoadingReviews ? (
+                          <TouchableOpacity
+                            style={[
+                              styles.rideActionBtn,
+                              { backgroundColor: COLORS.primary, marginTop: 16 },
+                            ]}
+                            onPress={() => {
+                              const effectiveDriverId = ride.driverId || (ride as any).assignedDriverId;
+                              navigation.navigate("Review", {
+                                rideId: ride.rideId,
+                                driverId: effectiveDriverId,
+                                driverName: ride.driverName || "Driver",
+                              });
+                            }}
+                          >
+                            <MaterialCommunityIcons
+                              name="star-outline"
+                              size={16}
+                              color="white"
+                            />
+                            <Text style={styles.rideActionBtnText}>
+                              Leave a Review
+                            </Text>
+                          </TouchableOpacity>
+                        ) : hasReviewedRide(ride.rideId) ? (
+                          <TouchableOpacity
+                            style={[
+                              styles.rideActionBtn,
+                              { backgroundColor: "#9CA3AF", marginTop: 16 },
+                            ]}
+                            disabled={true}
+                          >
+                            <MaterialCommunityIcons
+                              name="bus-stop"
+                              size={16}
+                              color="white"
+                            />
+                            <Text style={styles.rideActionBtnText}>
+                              Arrived at Destination
+                            </Text>
+                          </TouchableOpacity>
+                        ) : (
+                          <View style={{ marginTop: 16, alignItems: "center" }}>
+                            <ActivityIndicator size="small" color={COLORS.primary} />
+                          </View>
+                        )}
+                      </View>
+                    );
+                  }
+                  return null;
+                })
+              )}
             </View>
           </View>
 
@@ -854,6 +989,66 @@ const styles = StyleSheet.create({
     marginTop: 6,
   },
   sectionPadding: { paddingHorizontal: 16, paddingTop: 8 },
+  routeCard: {
+    backgroundColor: "white",
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "#F0F0F0",
+    overflow: "hidden",
+    elevation: 2,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+  },
+  routeCardHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#F8FAFC",
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: "#F0F0F0",
+  },
+  routeCardTitle: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: COLORS.primary,
+    marginLeft: 8,
+  },
+  routeStopsContainer: {
+    padding: 16,
+  },
+  routeStopRow: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  stopIconContainer: {
+    width: 24,
+    alignItems: "center",
+  },
+  stopConnector: {
+    width: 2,
+    height: 16,
+    backgroundColor: "#E5E7EB",
+    marginLeft: 11,
+    marginVertical: 4,
+  },
+  stopTextContainer: {
+    marginLeft: 12,
+    flex: 1,
+  },
+  stopLabel: {
+    fontSize: 11,
+    fontWeight: "600",
+    color: COLORS.textSecondary,
+    textTransform: "uppercase",
+  },
+  stopValue: {
+    fontSize: 14,
+    fontWeight: "500",
+    color: COLORS.text,
+    marginTop: 2,
+  },
   sectionTitle: {
     fontSize: 15,
     fontWeight: "600",
@@ -952,6 +1147,57 @@ const styles = StyleSheet.create({
     borderStyle: "dashed",
     alignItems: "center",
   },
+  raiseHandBtn: {
+    flexDirection: "row",
+    justifyContent: "center",
+    alignItems: "center",
+    gap: 8,
+    backgroundColor: COLORS.primary,
+    borderRadius: 12,
+    paddingVertical: 14,
+    marginTop: 12,
+  },
+  raiseHandBtnText: { fontSize: 14, fontWeight: "700", color: "white" },
+  earlyWaitingCard: {
+    backgroundColor: "#FFF9E6",
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: "#F59E0B",
+  },
+  earlyWaitingHeader: { flexDirection: "row", alignItems: "center" },
+  earlyWaitingBadge: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: COLORS.primary,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  earlyWaitingInfo: { flex: 1, marginLeft: 12 },
+  earlyWaitingTitle: { fontSize: 14, fontWeight: "700", color: COLORS.text },
+  earlyWaitingRoute: {
+    fontSize: 12,
+    color: COLORS.textSecondary,
+    marginTop: 2,
+  },
+  earlyWaitingRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    marginTop: 12,
+  },
+  earlyWaitingCount: { fontSize: 13, fontWeight: "600", color: "#92400E" },
+  earlyWaitingBtn: {
+    flexDirection: "row",
+    justifyContent: "center",
+    alignItems: "center",
+    gap: 8,
+    backgroundColor: COLORS.primary,
+    borderRadius: 10,
+    paddingVertical: 11,
+    marginTop: 12,
+  },
+  earlyWaitingBtnText: { fontSize: 13, fontWeight: "700", color: "white" },
   noRideTitle: {
     fontSize: 14,
     fontWeight: "600",

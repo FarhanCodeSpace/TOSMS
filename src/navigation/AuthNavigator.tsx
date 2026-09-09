@@ -7,7 +7,7 @@ import {
   ForgotPasswordScreen,
   DriverProfileSetupScreen,
 } from "@screens/Auth";
-import { DriverPendingScreen } from "@screens/Shared";
+import { PendingApprovalScreen } from "@screens/Shared";
 
 const Stack = createStackNavigator<AuthStackParamList>();
 
@@ -28,7 +28,7 @@ export const AuthNavigator = ({
         name="DriverProfileSetup"
         component={DriverProfileSetupScreen}
       />
-      <Stack.Screen name="DriverPending" component={DriverPendingScreen} />
+      <Stack.Screen name="DriverPending" component={PendingApprovalScreen} />
     </Stack.Navigator>
   );
 };

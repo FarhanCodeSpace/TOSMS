@@ -8,6 +8,8 @@ export { EditProfileScreen } from './EditProfileScreen';
 export { default as MyRouteScreen } from './MyRouteScreen';
 export { AvailabilityScreen } from './AvailabilityScreen';
 export { default as StudentAvailabilityScreen } from './StudentAvailabilityScreen';
+export { default as EarlyRideWaitingScreen } from './EarlyRideWaitingScreen';
+export { default as QuickRideScreen } from './QuickRideScreen';
 
 // Fee Payment flow screens
 export { default as FeePaymentScreen } from './FeePaymentScreen';

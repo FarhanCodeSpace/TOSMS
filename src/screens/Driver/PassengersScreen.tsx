@@ -5,11 +5,12 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { Swipeable, GestureHandlerRootView } from 'react-native-gesture-handler';
 import { db } from '@config/firebase';
 import { COLLECTIONS } from '@config/firebaseCollections';
-import { doc, getDoc, onSnapshot, updateDoc, setDoc, serverTimestamp } from 'firebase/firestore';
+import { doc, getDoc, onSnapshot, updateDoc, setDoc, serverTimestamp, collection, query, where } from 'firebase/firestore';
 import { getAuth } from "firebase/auth";
 import { COLORS, SPACING } from '@constants/theme';
 import { getPakistanTodayString } from '@utils/dateHelpers';
 import { Route, User, Availability } from '@types';
+import { getRouteStops } from '@utils/routeStops';
 import LoadingSpinner from '@components/common/LoadingSpinner';
 import EmptyState from '@components/common/EmptyState';
 import AvatarComponent from '@components/common/Avatar';
@@ -54,26 +55,34 @@ export const PassengersScreen: React.FC<any> = ({ route, navigation }) => {
         );
         const studentList = studentDocs
           .filter(d => d.exists())
-          .map(d => ({
-            uid: d.id,
-            fullName: (d.data() as any).fullName || 'Unknown',
-            pickupStop: (d.data() as any).pickupStop || 'Not assigned',
-            availability: 'no-response',
-            boarded: false,
-          } as StudentWithAvailability));
+          .map(d => {
+            const data = d.data() as User;
+            const stops = getRouteStops(data, routeId);
+            return {
+              uid: d.id,
+              fullName: data.fullName || 'Unknown',
+              pickupStop: stops.pickupStop || 'Not assigned',
+              availability: 'no-response',
+              boarded: false,
+            } as StudentWithAvailability;
+          });
         setStudents(studentList);
 
         // Set up listeners OUTSIDE async, pushed to unsubscribers array
         const auth = getAuth();
         studentIds.forEach((uid: string) => {
-          const availDocId = uid + '_' + todayStr;
+          const q = query(
+            collection(db, COLLECTIONS.AVAILABILITY),
+            where("userId", "==", uid),
+            where("date", "==", todayStr)
+          );
           const unsub = onSnapshot(
-            doc(db, COLLECTIONS.AVAILABILITY, availDocId),
-            (snap) => {
+            q,
+            (querySnapshot) => {
               if (!auth.currentUser) return;
               setAvailabilityMap(prev => ({
                 ...prev,
-                [uid]: snap.exists() ? snap.data() : null
+                [uid]: !querySnapshot.empty ? querySnapshot.docs[0].data() : null
               }));
             },
             (error: any) => {
@@ -135,9 +144,9 @@ export const PassengersScreen: React.FC<any> = ({ route, navigation }) => {
       case 'available':
         return { label: 'Available', color: '#16A34A', bg: '#F0FFF4' };
       case 'unavailable':
-        return { label: 'Not Available', color: '#DC2626', bg: '#FFF0F0' };
+        return { label: 'Unavailable', color: '#DC2626', bg: '#FFF0F0' };
       default:
-        return { label: 'No Response', color: COLORS.textSecondary, bg: '#F3F4F6' };
+        return { label: 'No Response', color: '#6B7280', bg: '#F3F4F6' };
     }
   };
 
@@ -145,17 +154,16 @@ export const PassengersScreen: React.FC<any> = ({ route, navigation }) => {
     s.fullName.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
-  const boardedCount = students.filter(s =>
-    availabilityMap[s.uid]?.boarded === true
-  ).length;
-  
   const availableCount = students.filter(s =>
-    availabilityMap[s.uid]?.isAvailable === true &&
-    !availabilityMap[s.uid]?.boarded
+    availabilityMap[s.uid]?.isAvailable === true
   ).length;
   
   const unavailableCount = students.filter(s =>
     availabilityMap[s.uid]?.isAvailable === false
+  ).length;
+
+  const noResponseCount = students.filter(s =>
+    availabilityMap[s.uid] === undefined || availabilityMap[s.uid] === null
   ).length;
 
   const renderRightActions = (
@@ -278,13 +286,13 @@ export const PassengersScreen: React.FC<any> = ({ route, navigation }) => {
         </View>
         <View style={styles.summaryDivider} />
         <View style={styles.summaryItem}>
-          <Text style={[styles.summaryNumber, { color: COLORS.primary }]}>{boardedCount}</Text>
-          <Text style={styles.summaryLabel}>Boarded</Text>
+          <Text style={[styles.summaryNumber, { color: '#DC2626' }]}>{unavailableCount}</Text>
+          <Text style={styles.summaryLabel}>Unavailable</Text>
         </View>
         <View style={styles.summaryDivider} />
         <View style={styles.summaryItem}>
-          <Text style={[styles.summaryNumber, { color: COLORS.textSecondary }]}>{unavailableCount}</Text>
-          <Text style={styles.summaryLabel}>Not Available</Text>
+          <Text style={[styles.summaryNumber, { color: '#6B7280' }]}>{noResponseCount}</Text>
+          <Text style={styles.summaryLabel}>No Response</Text>
         </View>
       </View>
 

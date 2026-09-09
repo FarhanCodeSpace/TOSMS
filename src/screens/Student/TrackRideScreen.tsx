@@ -10,7 +10,7 @@ import {
   Alert,
 } from "react-native";
 import { Text, Avatar, ActivityIndicator, Button } from "react-native-paper";
-import MapView, { Marker, Polyline, PROVIDER_GOOGLE } from "react-native-maps";
+import MapView, { Marker, Polyline, UrlTile, PROVIDER_GOOGLE } from "react-native-maps";
 import * as Location from "expo-location";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -19,6 +19,7 @@ import { COLLECTIONS } from "@config/firebaseCollections";
 import { doc, getDoc, onSnapshot } from "firebase/firestore";
 import { getAuth } from "firebase/auth";
 import { useAuth } from "@hooks/useAuth";
+import { useStudentReviews } from "@hooks/useStudentReviews";
 import { COLORS, SPACING, FONTS } from "@constants/theme";
 import { StackScreenProps } from "@react-navigation/stack";
 import { StudentHomeStackParamList } from "@navigation/types";
@@ -32,46 +33,26 @@ type TrackRideScreenProps = StackScreenProps<
 
 const { width, height } = Dimensions.get("window");
 
-// Helper function for distance calculation
-const calculateDistance = (
-  lat1: number,
-  lon1: number,
-  lat2: number,
-  lon2: number,
-) => {
-  const R = 6371e3; // metres
-  const φ1 = (lat1 * Math.PI) / 180;
-  const φ2 = (lat2 * Math.PI) / 180;
-  const Δφ = ((lat2 - lat1) * Math.PI) / 180;
-  const Δλ = ((lon2 - lon1) * Math.PI) / 180;
-
-  const a =
-    Math.sin(Δφ / 2) * Math.sin(Δφ / 2) +
-    Math.cos(φ1) * Math.cos(φ2) * Math.sin(Δλ / 2) * Math.sin(Δλ / 2);
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-
-  return R * c; // in metres
-};
-
 export const TrackRideScreen: React.FC<TrackRideScreenProps> = ({
   route,
   navigation,
 }) => {
   const { rideId } = route.params;
   const { currentUser } = useAuth();
+  const { hasReviewedRide, isLoadingReviews } = useStudentReviews(currentUser?.uid);
   const insets = useSafeAreaInsets();
 
   // Ride Data State
   const [ride, setRide] = useState<Ride | null>(null);
   const [routeData, setRouteData] = useState<Route | null>(null);
-  const [driverData, setDriverData] = useState<User | null>(null);
+  const [driverData, setDriverData] = useState<any>(null);
+
   const [driverLocation, setDriverLocation] = useState<LiveLocation | null>(
     null,
   );
   const [studentLocation, setStudentLocation] =
     useState<Location.LocationObject | null>(null);
   const [loading, setLoading] = useState(true);
-  const [currentStopIndex, setCurrentStopIndex] = useState(0);
 
   // Animation Refs
   const pulseAnim = useRef(new Animated.Value(1)).current;
@@ -103,14 +84,39 @@ export const TrackRideScreen: React.FC<TrackRideScreenProps> = ({
               setRouteData(rData);
             }
           }
+
+          // Fetch driver document for vehicle info
+          if (rideData.driverId) {
+            const driverRef = doc(db, COLLECTIONS.USERS, rideData.driverId);
+            const driverSnap = await getDoc(driverRef);
+            if (driverSnap.exists()) {
+              setDriverData(driverSnap.data());
+            }
+          }
         }
 
         // 3. Get student location (Safe check)
         try {
-          const { status } = await Location.requestForegroundPermissionsAsync();
-          if (status === "granted") {
-            const location = await Location.getCurrentPositionAsync({});
-            setStudentLocation(location);
+          let isLocationEnabled = await Location.hasServicesEnabledAsync();
+
+          if (!isLocationEnabled) {
+            try {
+              // Triggers native Android dialog to turn on GPS
+              await Location.enableNetworkProviderAsync();
+              isLocationEnabled = await Location.hasServicesEnabledAsync();
+            } catch (error) {
+              console.log("User denied enabling location services", error);
+            }
+          }
+
+          if (!isLocationEnabled) {
+            Alert.alert("Location Required", "Please turn on your device's location to view the map and track the ride.");
+          } else {
+            const { status } = await Location.requestForegroundPermissionsAsync();
+            if (status === "granted") {
+              const location = await Location.getCurrentPositionAsync({});
+              setStudentLocation(location);
+            }
           }
         } catch (e) {
           console.warn("Could not get student location:", e);
@@ -156,29 +162,7 @@ export const TrackRideScreen: React.FC<TrackRideScreenProps> = ({
     ).start();
   }, [rideId]);
 
-  // -- FETCH DRIVER DATA --
-  useEffect(() => {
-    const fetchDriver = async () => {
-      const assignedDriverId = ride?.driverId || routeData?.assignedDriverId;
-      if (assignedDriverId) {
-        try {
-          console.log("Fetching driver data for ID:", assignedDriverId);
-          const driverRef = doc(db, COLLECTIONS.USERS, assignedDriverId);
-          const driverSnap = await getDoc(driverRef);
-          if (driverSnap.exists()) {
-            const data = driverSnap.data() as User;
-            console.log("Driver data fetched successfully:", data.fullName, data.vehiclePlate);
-            setDriverData(data);
-          } else {
-            console.warn("Driver document does not exist for ID:", assignedDriverId);
-          }
-        } catch (error) {
-          console.error("Error fetching driver data:", error);
-        }
-      }
-    };
-    fetchDriver();
-  }, [ride?.driverId, routeData?.assignedDriverId]);
+
 
   // -- REAL-TIME LISTENERS --
   useEffect(() => {
@@ -224,19 +208,6 @@ export const TrackRideScreen: React.FC<TrackRideScreenProps> = ({
               duration: 1000,
               useNativeDriver: false,
             }).start();
-
-            // Next Stop Logic: Check if driver reached current next stop
-            if (routeData && routeData.stops[currentStopIndex]) {
-              const dist = calculateDistance(
-                data.latitude,
-                data.longitude,
-                routeData.stops[currentStopIndex].coordinates.latitude,
-                routeData.stops[currentStopIndex].coordinates.longitude,
-              );
-              if (dist < 200 && currentStopIndex < routeData.stops.length - 1) {
-                setCurrentStopIndex((prev) => prev + 1);
-              }
-            }
           } else {
             driverMarkerLat.setValue(data.latitude);
             driverMarkerLng.setValue(data.longitude);
@@ -259,29 +230,34 @@ export const TrackRideScreen: React.FC<TrackRideScreenProps> = ({
       rideUnsub();
       locationUnsub();
     };
-  }, [rideId, routeData, currentStopIndex]);
+  }, [rideId, routeData]);
 
   // Handle Loading
   if (loading || !ride) {
     return (
-      <View style={styles.centerContainer}>
-        <ActivityIndicator size="large" color={COLORS.primary} />
-        <Text style={{ marginTop: 10 }}>Connecting to ride...</Text>
+      <View style={[styles.centerContainer, { backgroundColor: COLORS.background }]}>
+        <MaterialCommunityIcons name="bus-clock" size={48} color={COLORS.textSecondary} />
+        <Text style={{ fontSize: 16, color: COLORS.textSecondary, marginTop: 12 }}>Connecting to ride...</Text>
       </View>
     );
   }
 
   // Derived Data
+  // The driver persists which stops they marked as reached on the ride doc,
+  // so the student's "Next Stop" is the first stop the driver has NOT reached.
+  const reachedStops = ride.reachedStops || [];
+  const stops = routeData?.stops || [];
+  const nextStopIndex = stops.findIndex(
+    (s: any) => !reachedStops.includes(s.stopName),
+  );
   const nextStopName =
-    routeData?.stops?.[currentStopIndex]?.stopName || "Final Destination";
+    nextStopIndex === -1 ? "Final Destination" : stops[nextStopIndex].stopName;
   const effectiveDriverName =
     ride.driverName ||
     routeData?.assignedDriverName ||
-    driverData?.fullName ||
     "Driver";
-  const effectiveVehiclePlate =
-    ride.vehiclePlate || driverData?.vehiclePlate || "N/A";
-  const effectiveDriverPhone = ride.driverPhone || driverData?.phone || "";
+  const effectiveVehiclePlate = driverData?.vehicle || driverData?.vehicleNumber || driverData?.vehicleName || driverData?.vehiclePlate || ride.vehiclePlate || "No Vehicle Assigned";
+  const effectiveDriverPhone = ride.driverPhone || "";
 
   const driverInitials = effectiveDriverName
     .split(" ")
@@ -310,33 +286,34 @@ export const TrackRideScreen: React.FC<TrackRideScreenProps> = ({
           </Text>
 
           <View style={styles.completedActions}>
-            <Button
-              mode="outlined"
-              textColor="white"
-              style={styles.reviewBtn}
-              contentStyle={styles.btnContent}
-              onPress={() => {
-                const effectiveDriverId =
-                  ride.driverId ||
-                  routeData?.assignedDriverId ||
-                  driverData?.uid;
+            {!hasReviewedRide(rideId) && !isLoadingReviews && (
+              <Button
+                mode="outlined"
+                textColor="white"
+                style={styles.reviewBtn}
+                contentStyle={styles.btnContent}
+                onPress={() => {
+                  const effectiveDriverId =
+                    ride.driverId ||
+                    routeData?.assignedDriverId;
 
-                if (!effectiveDriverId || effectiveDriverId === "") {
-                  Alert.alert(
-                    "Error",
-                    "Driver ID is missing in ride, route, and driver records. Please ensure a driver is assigned in the database.",
-                  );
-                  return;
-                }
-                navigation.navigate("Review", {
-                  rideId,
-                  driverId: effectiveDriverId,
-                  driverName: effectiveDriverName,
-                });
-              }}
-            >
-              Leave a Review
-            </Button>
+                  if (!effectiveDriverId || effectiveDriverId === "") {
+                    Alert.alert(
+                      "Error",
+                      "Driver ID is missing in ride, route, and driver records. Please ensure a driver is assigned in the database.",
+                    );
+                    return;
+                  }
+                  navigation.navigate("Review", {
+                    rideId,
+                    driverId: effectiveDriverId,
+                    driverName: effectiveDriverName,
+                  });
+                }}
+              >
+                Leave a Review
+              </Button>
+            )}
             <Button
               mode="contained"
               buttonColor="white"
@@ -347,7 +324,15 @@ export const TrackRideScreen: React.FC<TrackRideScreenProps> = ({
                 navigation.dispatch(
                   CommonActions.reset({
                     index: 0,
-                    routes: [{ name: "StudentHome" }],
+                    routes: [
+                      {
+                        name: "HomeTab",
+                        state: {
+                          index: 0,
+                          routes: [{ name: "StudentHome" }],
+                        },
+                      },
+                    ],
                   }),
                 );
               }}
@@ -388,12 +373,19 @@ export const TrackRideScreen: React.FC<TrackRideScreenProps> = ({
 
   // -- STATE 1 & 2: RENDER --
   return (
-    <View style={styles.container}>
+    <View style={styles.mapContainer}>
       <MapView
         provider={PROVIDER_GOOGLE}
+        mapType="standard"
         style={styles.map}
-        initialRegion={getInitialRegion()}
+        initialRegion={getInitialRegion() || {
+          latitude: 33.6844,
+          longitude: 73.0479,
+          latitudeDelta: 0.05,
+          longitudeDelta: 0.05,
+        }}
       >
+        <UrlTile maximumZ={19} urlTemplate="https://a.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png" />
         {/* Route Polyline (State 2) */}
         {isActive &&
           routeData &&
@@ -468,18 +460,11 @@ export const TrackRideScreen: React.FC<TrackRideScreenProps> = ({
           <View style={styles.handleBar} />
 
           <View style={styles.driverRow}>
-            {driverData?.profileImageUrl ? (
-              <Avatar.Image
-                size={48}
-                source={{ uri: driverData.profileImageUrl }}
-              />
-            ) : (
-              <Avatar.Text
-                size={48}
-                label={driverInitials}
-                style={{ backgroundColor: COLORS.primary }}
-              />
-            )}
+            <Avatar.Text
+              size={48}
+              label={driverInitials}
+              style={{ backgroundColor: COLORS.primary }}
+            />
             <View style={styles.driverDetails}>
               <Text style={styles.driverName}>{effectiveDriverName}</Text>
               <View style={styles.plateRow}>
@@ -546,8 +531,15 @@ export const TrackRideScreen: React.FC<TrackRideScreenProps> = ({
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
+  mapContainer: {
+    flex: 1,
+    width: '100%',
+    height: '100%',
+  },
   centerContainer: { flex: 1, justifyContent: "center", alignItems: "center" },
-  map: { flex: 1 },
+  map: {
+    position: 'absolute', top: 0, left: 0, right: 0, bottom: 0,
+  },
   backButton: {
     position: "absolute",
     top: 20,

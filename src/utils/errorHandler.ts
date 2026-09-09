@@ -34,6 +34,9 @@ export function handleFirebaseError(errorCode: string): string {
     case 'resource-exhausted':
       return 'Too many requests. Please wait a moment';
     default:
+      if (typeof errorCode === 'string' && !errorCode.includes('/') && errorCode.length > 0) {
+        return errorCode;
+      }
       return 'Something went wrong. Please try again.';
   }
 }

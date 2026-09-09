@@ -37,6 +37,9 @@ export const EditProfileScreen: React.FC<EditProfileScreenProps> = ({
 
   const [fullName, setFullName] = useState(currentUser?.fullName || "");
   const [phone, setPhone] = useState(currentUser?.phone || "");
+  const [gender, setGender] = useState<"male" | "female" | null>(
+    currentUser?.gender || null,
+  );
   const [newImageUri, setNewImageUri] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
@@ -73,7 +76,12 @@ export const EditProfileScreen: React.FC<EditProfileScreenProps> = ({
         profileImageUrl = await uploadFileToStorage(newImageUri, storagePath);
       }
 
-      const updatedData = { fullName, phone, profileImageUrl };
+      const updatedData: any = {
+        fullName,
+        phone,
+        profileImageUrl,
+        ...(gender ? { gender } : {}),
+      };
       await updateDoc(doc(db, COLLECTIONS.USERS, currentUser.uid), updatedData);
       updateUser(updatedData);
       Alert.alert("Success", "Profile updated successfully!");
@@ -152,6 +160,60 @@ export const EditProfileScreen: React.FC<EditProfileScreenProps> = ({
             activeOutlineColor={COLORS.primary}
           />
 
+          <Text style={styles.fieldLabel}>Gender</Text>
+          <View style={styles.genderRow}>
+            <TouchableOpacity
+              style={[
+                styles.genderButton,
+                gender === "male"
+                  ? styles.genderButtonActive
+                  : styles.genderButtonInactive,
+              ]}
+              onPress={() => setGender("male")}
+            >
+              <MaterialCommunityIcons
+                name="gender-male"
+                size={20}
+                color={gender === "male" ? "#FFFFFF" : COLORS.primary}
+              />
+              <Text
+                style={[
+                  styles.genderText,
+                  gender === "male"
+                    ? styles.genderTextActive
+                    : styles.genderTextInactive,
+                ]}
+              >
+                Male
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[
+                styles.genderButton,
+                gender === "female"
+                  ? styles.genderButtonActive
+                  : styles.genderButtonInactive,
+              ]}
+              onPress={() => setGender("female")}
+            >
+              <MaterialCommunityIcons
+                name="gender-female"
+                size={20}
+                color={gender === "female" ? "#FFFFFF" : COLORS.primary}
+              />
+              <Text
+                style={[
+                  styles.genderText,
+                  gender === "female"
+                    ? styles.genderTextActive
+                    : styles.genderTextInactive,
+                ]}
+              >
+                Female
+              </Text>
+            </TouchableOpacity>
+          </View>
+
           <TextInput
             label="Email"
             value={currentUser?.email || ""}
@@ -229,6 +291,45 @@ const styles = StyleSheet.create({
     marginTop: SPACING.sm,
   },
   input: { marginBottom: SPACING.md, backgroundColor: COLORS.surface },
+  fieldLabel: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: COLORS.textSecondary,
+    marginBottom: 8,
+  },
+  genderRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    marginBottom: SPACING.md,
+  },
+  genderButton: {
+    flex: 0.48,
+    height: 48,
+    borderRadius: 8,
+    flexDirection: "row",
+    justifyContent: "center",
+    alignItems: "center",
+    gap: 6,
+    borderWidth: 1,
+  },
+  genderButtonActive: {
+    backgroundColor: COLORS.primary,
+    borderColor: COLORS.primary,
+  },
+  genderButtonInactive: {
+    backgroundColor: "transparent",
+    borderColor: COLORS.primary,
+  },
+  genderText: {
+    fontSize: 15,
+    fontWeight: "600",
+  },
+  genderTextActive: {
+    color: "#FFFFFF",
+  },
+  genderTextInactive: {
+    color: COLORS.primary,
+  },
   saveBtn: {
     minHeight: 48,
     borderRadius: 8,

@@ -1,48 +1,138 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { useFocusEffect } from '@react-navigation/native';
 import { View, StyleSheet, ScrollView, Alert, TouchableOpacity } from 'react-native';
 import { Text } from 'react-native-paper';
-import MapView, { Marker, Polyline } from 'react-native-maps';
+import MapView, { Marker, Polyline, UrlTile, PROVIDER_GOOGLE } from 'react-native-maps';
 import * as Location from 'expo-location';
+import * as TaskManager from 'expo-task-manager';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { db } from '@config/firebase';
 import { COLLECTIONS } from '@config/firebaseCollections';
-import { doc, getDoc, updateDoc, setDoc, deleteDoc, serverTimestamp, collection, query, where, getDocs, onSnapshot } from 'firebase/firestore';
+import { doc, getDoc, updateDoc, setDoc, deleteDoc, serverTimestamp, collection, query, where, getDocs, onSnapshot, arrayUnion } from 'firebase/firestore';
 import { getAuth } from "firebase/auth";
 import { useAuth } from '@hooks/useAuth';
 import { COLORS, SPACING } from '@constants/theme';
 import { Route, Ride } from '@types';
 import { getPakistanTodayString } from '@utils/dateHelpers';
 
+TaskManager.defineTask('BACKGROUND_LOCATION_TASK', async ({ data, error }: any) => {
+  if (error) {
+    console.error('Background location task error:', error);
+    return;
+  }
+  if (data) {
+    try {
+      const rideId = await AsyncStorage.getItem('active_ride_id');
+      const driverId = await AsyncStorage.getItem('active_driver_id');
+      
+      if (rideId && driverId) {
+        const { locations } = data;
+        const coords = locations[0].coords;
+        
+        await setDoc(doc(db, COLLECTIONS.LIVE_LOCATIONS, rideId), {
+          driverId,
+          rideId,
+          latitude: coords.latitude,
+          longitude: coords.longitude,
+          heading: coords.heading,
+          speed: coords.speed,
+          updatedAt: serverTimestamp()
+        }, { merge: true });
+      }
+    } catch (err) {
+      console.error('Error in background location task:', err);
+    }
+  }
+});
+
 export const ActiveRideScreen: React.FC<any> = ({ route, navigation }) => {
   const { rideId, routeId } = (route.params || {}) as { rideId: string; routeId: string };
   const { currentUser } = useAuth();
   const availCleanupRef = useRef<(() => void) | null>(null);
 
-  if (!route.params?.rideId || !route.params?.routeId) {
-    return (
-      <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#F8F9FA' }}>
-        <MaterialCommunityIcons name="bus-clock" size={64} color="#D1D5DB" />
-        <Text style={{ fontSize: 18, fontWeight: '600', color: '#374151', marginTop: 16 }}>
-          No Active Ride
-        </Text>
-        <Text style={{ fontSize: 14, color: '#6B7280', marginTop: 8, textAlign: 'center', paddingHorizontal: 32 }}>
-          Start a ride from the Home screen to begin tracking
-        </Text>
-      </View>
-    );
-  }
-
-  const [ride, setRide] = useState<Ride | null>(null);
+  const [rideData, setRideData] = useState<Ride | null>(((route.params || {}) as any).ride || null);
   const [routeData, setRouteData] = useState<Route | null>(null);
   const [driverLocation, setDriverLocation] = useState<Location.LocationObjectCoords | null>(null);
   const [reachedStops, setReachedStops] = useState<string[]>([]);
   const [todayAvailableCount, setTodayAvailableCount] = useState(0);
+  const [isLoading, setIsLoading] = useState(true);
 
   const locationSubscriber = useRef<Location.LocationSubscription | null>(null);
   const mapRef = useRef<MapView | null>(null);
 
+  useFocusEffect(
+    useCallback(() => {
+      let isMounted = true;
+
+      const fetchActiveRide = async () => {
+        setIsLoading(true);
+        const params = route.params as any;
+        if (params?.ride) {
+          if (isMounted) {
+            setRideData(params.ride);
+            if (params.ride.reachedStops) {
+              setReachedStops(params.ride.reachedStops);
+            }
+            setIsLoading(false);
+          }
+          return;
+        }
+
+        if (!currentUser?.uid) {
+          if (isMounted) setIsLoading(false);
+          return;
+        }
+        
+        if (params?.rideId && rideData) {
+          if (isMounted) setIsLoading(false);
+          return;
+        }
+
+        try {
+          const q = query(
+            collection(db, COLLECTIONS.RIDES),
+            where('driverId', '==', currentUser.uid),
+            where('status', 'in', ['scheduled', 'active'])
+          );
+          const snap = await getDocs(q);
+
+          if (!snap.empty && isMounted) {
+            const docSnap = snap.docs[0];
+            const fetchedRide = { ...docSnap.data(), rideId: docSnap.id } as Ride;
+            
+            setRideData(fetchedRide);
+            if (fetchedRide.reachedStops) {
+              setReachedStops(fetchedRide.reachedStops);
+            }
+
+            if (params?.rideId !== docSnap.id) {
+              navigation.setParams({
+                rideId: docSnap.id,
+                routeId: fetchedRide.routeId
+              });
+            }
+          }
+        } catch (err) {
+          console.error("Error fetching active ride for tab focus:", err);
+        } finally {
+          if (isMounted) setIsLoading(false);
+        }
+      };
+
+      fetchActiveRide();
+
+      return () => {
+        isMounted = false;
+      };
+    }, [currentUser?.uid, route.params?.rideId])
+  );
+
+
   useEffect(() => {
     let isMounted = true;
+
+    if (!rideId || !routeId) return;
 
     const initializeRide = async () => {
       const auth = getAuth();
@@ -64,11 +154,17 @@ export const ActiveRideScreen: React.FC<any> = ({ route, navigation }) => {
           return;
         }
 
-        const rideData = rideSnap.data() as Ride;
-        if (isMounted) setRide(rideData);
+        const fetchedRideDoc = rideSnap.data() as Ride;
+        const fullRideData = { ...fetchedRideDoc, rideId: rideSnap.id } as Ride;
+        if (isMounted) {
+          setRideData(fullRideData);
+          if (fullRideData.reachedStops) {
+            setReachedStops(fullRideData.reachedStops);
+          }
+        }
 
         // 3. Set status to active
-        if (rideData.status === 'scheduled') {
+        if (fullRideData.status === 'scheduled') {
           await updateDoc(rideRef, { status: 'active' });
         }
 
@@ -77,7 +173,7 @@ export const ActiveRideScreen: React.FC<any> = ({ route, navigation }) => {
         if (rdSnap) {
           const studentIds = rdSnap.studentIds || [];
           const todayStr = getPakistanTodayString();
-          const boardedMap: Record<string, boolean> = {};
+          const availableMap: Record<string, boolean> = {};
 
           const availUnsubscribers: (() => void)[] = [];
           studentIds.forEach((sid: string) => {
@@ -88,11 +184,11 @@ export const ActiveRideScreen: React.FC<any> = ({ route, navigation }) => {
                 if (!auth.currentUser) return;
                 if (snap.exists()) {
                   const data = snap.data();
-                  boardedMap[sid] = data.boarded === true;
+                  availableMap[sid] = data.isAvailable === true;
                 } else {
-                  boardedMap[sid] = false;
+                  availableMap[sid] = false;
                 }
-                const count = Object.values(boardedMap).filter(Boolean).length;
+                const count = Object.values(availableMap).filter(Boolean).length;
                 if (isMounted) setTodayAvailableCount(count);
               },
               (error: any) => {
@@ -107,39 +203,67 @@ export const ActiveRideScreen: React.FC<any> = ({ route, navigation }) => {
         }
 
         // 5. Request Location Permissions
-        const { status } = await Location.requestForegroundPermissionsAsync();
-        if (status !== 'granted') {
+        let isLocationEnabled = await Location.hasServicesEnabledAsync();
+        
+        if (!isLocationEnabled) {
+          try {
+            // Trigger native dialog to enable GPS
+            await Location.enableNetworkProviderAsync();
+            isLocationEnabled = await Location.hasServicesEnabledAsync();
+          } catch (error) {
+            console.log("User denied enabling location services", error);
+          }
+        }
+
+        if (!isLocationEnabled) {
+          Alert.alert('Location Required', 'Please turn on your device\'s location to track the ride.');
+          navigation.goBack();
+          return;
+        }
+
+        let { status: foregroundStatus } = await Location.getForegroundPermissionsAsync();
+        if (foregroundStatus !== 'granted') {
+          const { status } = await Location.requestForegroundPermissionsAsync();
+          foregroundStatus = status;
+        }
+
+        if (foregroundStatus !== 'granted') {
           Alert.alert('Permission Denied', 'Location permission is required to track the ride. Please enable it in your phone settings.');
           navigation.goBack();
           return;
         }
 
+        let { status: backgroundStatus } = await Location.getBackgroundPermissionsAsync();
+        if (backgroundStatus !== 'granted') {
+          await Location.requestBackgroundPermissionsAsync();
+        }
+
         // 6. Start Location Watcher
+        if (currentUser?.uid && rideId) {
+          await AsyncStorage.setItem('active_ride_id', rideId);
+          await AsyncStorage.setItem('active_driver_id', currentUser.uid);
+        }
+
+        await Location.startLocationUpdatesAsync('BACKGROUND_LOCATION_TASK', {
+          accuracy: Location.Accuracy.High,
+          timeInterval: 3000,
+          distanceInterval: 5,
+          showsBackgroundLocationIndicator: true,
+          foregroundService: {
+            notificationTitle: "Tracking Active",
+            notificationBody: "Broadcasting location to students"
+          }
+        });
+
+        // Keep local watcher just for the map UI
         locationSubscriber.current = await Location.watchPositionAsync(
           {
             accuracy: Location.Accuracy.High,
             timeInterval: 3000,
             distanceInterval: 5,
           },
-          async (location) => {
-            const coords = location.coords;
-            if (isMounted) setDriverLocation(coords);
-
-            if (currentUser?.uid && rideId) {
-              try {
-                await setDoc(doc(db, COLLECTIONS.LIVE_LOCATIONS, rideId), {
-                  driverId: currentUser.uid,
-                  rideId,
-                  latitude: coords.latitude,
-                  longitude: coords.longitude,
-                  heading: coords.heading,
-                  speed: coords.speed,
-                  updatedAt: serverTimestamp()
-                }, { merge: true });
-              } catch {
-                // silently handle location write error
-              }
-            }
+          (location) => {
+            if (isMounted) setDriverLocation(location.coords);
           }
         );
       } catch {
@@ -161,9 +285,44 @@ export const ActiveRideScreen: React.FC<any> = ({ route, navigation }) => {
     };
   }, [rideId, routeId, navigation, currentUser?.uid]);
 
-  const handleMarkReached = (stopName: string) => {
+  if (isLoading) {
+    return (
+      <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#F8F9FA' }}>
+         <MaterialCommunityIcons name="bus-clock" size={60} color="#888" />
+         <Text style={{ marginTop: 10, color: '#888', fontSize: 16 }}>Loading active ride...</Text>
+      </View>
+    );
+  }
+
+  if (!rideData && !route.params?.rideId) {
+    return (
+      <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#F8F9FA' }}>
+        <MaterialCommunityIcons name="bus-clock" size={64} color="#D1D5DB" />
+        <Text style={{ fontSize: 18, fontWeight: '600', color: '#374151', marginTop: 16 }}>
+          No Active Ride
+        </Text>
+        <Text style={{ fontSize: 14, color: '#6B7280', marginTop: 8, textAlign: 'center', paddingHorizontal: 32 }}>
+          Start a ride from the Home screen to begin tracking
+        </Text>
+      </View>
+    );
+  }
+
+  const handleMarkReached = async (stopName: string) => {
     if (!reachedStops.includes(stopName)) {
       setReachedStops([...reachedStops, stopName]);
+
+      try {
+        const targetRideId = rideId || rideData?.rideId;
+        if (targetRideId) {
+          const rideRef = doc(db, COLLECTIONS.RIDES, targetRideId);
+          await updateDoc(rideRef, {
+            reachedStops: arrayUnion(stopName)
+          });
+        }
+      } catch (error) {
+        console.error("Error updating reached stops:", error);
+      }
     }
   };
 
@@ -183,28 +342,34 @@ export const ActiveRideScreen: React.FC<any> = ({ route, navigation }) => {
                 locationSubscriber.current.remove();
                 locationSubscriber.current = null;
               }
+              await Location.stopLocationUpdatesAsync('BACKGROUND_LOCATION_TASK');
+              await AsyncStorage.removeItem('active_ride_id');
+              await AsyncStorage.removeItem('active_driver_id');
 
               // Calculate final boarded count
               let finalBoardedCount = 0;
-              if (routeData?.studentIds && ride?.date) {
+              if (routeData?.studentIds && rideData?.date) {
                 const availPromises = routeData.studentIds.map((sid: string) => 
-                  getDoc(doc(db, COLLECTIONS.AVAILABILITY, `${sid}_${ride.date}`))
+                  getDoc(doc(db, COLLECTIONS.AVAILABILITY, `${sid}_${rideData.date}`))
                 );
                 const availDocs = await Promise.all(availPromises);
                 finalBoardedCount = availDocs.filter((d: any) => d.exists() && d.data().boarded === true).length;
               }
 
               // 2. Update ride status and save boardedCount
-              await updateDoc(doc(db, COLLECTIONS.RIDES, rideId), { 
-                status: 'completed',
-                boardedCount: finalBoardedCount 
-              });
+              const currentRideId = rideId || rideData?.rideId;
+              if (currentRideId) {
+                await updateDoc(doc(db, COLLECTIONS.RIDES, currentRideId), { 
+                  status: 'completed',
+                  boardedCount: finalBoardedCount 
+                });
 
-              // 3. Delete live location
-              await deleteDoc(doc(db, COLLECTIONS.LIVE_LOCATIONS, rideId));
+                // 3. Delete live location
+                await deleteDoc(doc(db, COLLECTIONS.LIVE_LOCATIONS, currentRideId));
 
-              // 4. Navigate to summary
-              navigation.replace('RideSummary', { rideId });
+                // 4. Navigate to summary
+                navigation.replace('RideSummary', { rideId: currentRideId });
+              }
             } catch {
               Alert.alert('Error', 'Failed to end ride. Please check network connection.');
             }
@@ -214,7 +379,7 @@ export const ActiveRideScreen: React.FC<any> = ({ route, navigation }) => {
     );
   };
 
-  if (!ride) {
+  if (!rideData) {
     return (
       <View style={styles.loadingContainer}>
         <MaterialCommunityIcons name="bus-clock" size={48} color={COLORS.textSecondary} />
@@ -223,7 +388,7 @@ export const ActiveRideScreen: React.FC<any> = ({ route, navigation }) => {
     );
   }
 
-  const stops = routeData?.stops || ride.stops || [];
+  const stops = routeData?.stops || rideData.stops || [];
   const stopCoordinates = stops
     .filter((s: any) => s.coordinates)
     .sort((a: any, b: any) => a.order - b.order)
@@ -258,12 +423,21 @@ export const ActiveRideScreen: React.FC<any> = ({ route, navigation }) => {
   };
 
   return (
-    <View style={styles.container}>
+    <View style={styles.mapContainer}>
       <MapView
         ref={mapRef}
+        provider={PROVIDER_GOOGLE}
+        mapType="standard"
         style={styles.map}
+        initialRegion={{
+          latitude: 33.6844, // Default Fallback (Islamabad/Target location)
+          longitude: 73.0479,
+          latitudeDelta: 0.05,
+          longitudeDelta: 0.05,
+        }}
         region={getMapRegion()}
       >
+        <UrlTile maximumZ={19} urlTemplate="https://a.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png" />
         {/* Driver Marker — Custom bus icon */}
         {driverLocation && (
           <Marker
@@ -312,10 +486,10 @@ export const ActiveRideScreen: React.FC<any> = ({ route, navigation }) => {
         <View style={styles.panelHeader}>
           <View style={styles.headerLeft}>
             <MaterialCommunityIcons name="bus" size={18} color={COLORS.primary} />
-            <Text style={styles.routeNameText}>{routeData?.routeName || ride.routeName}</Text>
+            <Text style={styles.routeNameText}>{routeData?.routeName || rideData.routeName}</Text>
           </View>
           <View style={styles.passengerBadge}>
-            <Text style={styles.passengerCountText}>{todayAvailableCount} aboard</Text>
+            <Text style={styles.passengerCountText}>{todayAvailableCount} Available</Text>
           </View>
         </View>
 
@@ -383,8 +557,8 @@ export const ActiveRideScreen: React.FC<any> = ({ route, navigation }) => {
           <TouchableOpacity
             style={styles.passengersBtn}
             onPress={() => navigation.navigate('Passengers', {
-              rideId: rideId,
-              routeId: routeId
+              rideId: rideId || rideData.rideId,
+              routeId: routeId || rideData.routeId
             })}
           >
             <MaterialCommunityIcons name="account-group" size={16} color={COLORS.primary} />
@@ -403,9 +577,16 @@ export const ActiveRideScreen: React.FC<any> = ({ route, navigation }) => {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
+  mapContainer: {
+    flex: 1,
+    width: '100%',
+    height: '100%',
+  },
   loadingContainer: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: COLORS.background },
   loadingText: { fontSize: 16, color: COLORS.textSecondary, marginTop: 12 },
-  map: { flex: 1 },
+  map: {
+    position: 'absolute', top: 0, left: 0, right: 0, bottom: 0,
+  },
   driverMarkerContainer: {
     backgroundColor: COLORS.primary,
     borderRadius: 20,

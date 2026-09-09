@@ -24,6 +24,8 @@ import {
   ChallanViewScreen,
   ChallanDepositScreen,
   PaymentHistoryScreen,
+  EarlyRideWaitingScreen,
+  QuickRideScreen,
 } from "@screens/Student/StudentScreens";
 import { COLORS } from "@constants/theme";
 
@@ -32,6 +34,7 @@ const HomeStack = createStackNavigator<StudentHomeStackParamList>();
 const RidesStack = createStackNavigator<StudentRidesStackParamList>();
 const ProfileStack = createStackNavigator<StudentProfileStackParamList>();
 const MyRouteStack = createStackNavigator<StudentMyRouteStackParamList>();
+const QuickRideStack = createStackNavigator<StudentHomeStackParamList>();
 
 const HomeStackNavigator = () => (
   <HomeStack.Navigator screenOptions={{ headerShown: false }}>
@@ -74,6 +77,11 @@ const HomeStackNavigator = () => (
       name="TrackRide"
       component={TrackRideScreen}
       options={{ title: "Track Ride" }}
+    />
+    <HomeStack.Screen
+      name="EarlyRideWaiting"
+      component={EarlyRideWaitingScreen}
+      options={{ title: "Early Ride" }}
     />
     <HomeStack.Screen
       name="Review"
@@ -133,6 +141,34 @@ const ProfileStackNavigator = () => (
   </ProfileStack.Navigator>
 );
 
+const QuickRideStackNavigator = () => (
+  <QuickRideStack.Navigator
+    initialRouteName="QuickRide"
+    screenOptions={{ headerShown: false }}
+  >
+    <QuickRideStack.Screen
+      name="QuickRide"
+      component={QuickRideScreen}
+      options={{ title: "Quick Ride" }}
+    />
+    <QuickRideStack.Screen
+      name="EarlyRideWaiting"
+      component={EarlyRideWaitingScreen}
+      options={{ title: "Early Ride" }}
+    />
+    <QuickRideStack.Screen
+      name="TrackRide"
+      component={TrackRideScreen}
+      options={{ title: "Track Ride" }}
+    />
+    <QuickRideStack.Screen
+      name="Review"
+      component={ReviewScreen}
+      options={{ headerShown: false }}
+    />
+  </QuickRideStack.Navigator>
+);
+
 export const StudentNavigator = () => {
   const insets = useSafeAreaInsets();
 
@@ -154,6 +190,7 @@ export const StudentNavigator = () => {
           let iconName: any = "home";
           if (route.name === "HomeTab") iconName = "home-variant";
           else if (route.name === "MyRouteTab") iconName = "map-marker-path";
+          else if (route.name === "QuickRideTab") iconName = "lightning-bolt";
           else if (route.name === "MyRidesTab") iconName = "history";
           else if (route.name === "ProfileTab") iconName = "account-circle-outline";
           return <Icon name={iconName} size={size} color={color} />;
@@ -169,6 +206,11 @@ export const StudentNavigator = () => {
         name="MyRouteTab"
         component={MyRouteStackNavigator}
         options={{ tabBarLabel: "My Route" }}
+      />
+      <Tab.Screen
+        name="QuickRideTab"
+        component={QuickRideStackNavigator}
+        options={{ tabBarLabel: "Quick Ride" }}
       />
       <Tab.Screen
         name="MyRidesTab"

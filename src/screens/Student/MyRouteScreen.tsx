@@ -14,7 +14,7 @@ import { getAuth } from "firebase/auth";
 import { useFocusEffect } from "@react-navigation/native";
 import { useAuth } from '@hooks/useAuth';
 import { COLORS, SPACING } from '@constants/theme';
-import MapView, { Marker, Polyline } from 'react-native-maps';
+import MapView, { Marker, Polyline, UrlTile } from 'react-native-maps';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { Route, User, RideStop } from '../../types';
 import { format } from 'date-fns';
@@ -23,6 +23,7 @@ import { StudentHomeStackParamList } from '@navigation/types';
 import LoadingSpinner from '@components/common/LoadingSpinner';
 import AvatarComponent from '@components/common/Avatar';
 import { formatPKR } from '@utils/formatters';
+import { getRouteStops } from '@utils/routeStops';
 
 type MyRouteScreenProps = {
   navigation: StackNavigationProp<StudentHomeStackParamList, 'MyRoute'>;
@@ -30,7 +31,7 @@ type MyRouteScreenProps = {
 
 const EmptyState = () => (
   <View style={styles.emptyContainer}>
-    <MaterialCommunityIcons name="map-marker-off" size={64} color={COLORS.textSecondary} opacity={0.3} />
+    <MaterialCommunityIcons name="map-marker-off" size={64} color={COLORS.textSecondary} style={{ opacity: 0.3 }} />
     <Text style={styles.emptyTitle}>No Route Assigned</Text>
     <Text style={styles.emptySub}>Admin will assign you to a route soon.</Text>
   </View>
@@ -40,61 +41,94 @@ const MyRouteScreen: React.FC<MyRouteScreenProps> = ({ navigation }) => {
   const { currentUser } = useAuth();
   const mapRef = useRef<MapView>(null);
   
-  const [route, setRoute] = useState<Route | null>(null);
-  const [driver, setDriver] = useState<User | null>(null);
+  const [myRoutes, setMyRoutes] = useState<Route[]>([]);
+  const [selectedRouteId, setSelectedRouteId] = useState<string | null>(null);
+  
+  const route = myRoutes.find(r => r.routeId === selectedRouteId) || null;
+  const [drivers, setDrivers] = useState<User[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [availableCount, setAvailableCount] = useState(0);
 
   useFocusEffect(
     useCallback(() => {
-      if (!currentUser?.routeId) {
+      if (!currentUser?.uid) {
         setIsLoading(false);
         return;
       }
       const auth = getAuth();
 
-      const cleanups: (() => void)[] = [];
-
-      // 1. Route Listener
-      const unsubRoute = onSnapshot(
-        doc(db, COLLECTIONS.ROUTES, currentUser.routeId),
-        async (docSnap) => {
+      // 1. Routes Listener
+      const routeQuery = query(
+        collection(db, COLLECTIONS.ROUTES),
+        where("studentIds", "array-contains", currentUser.uid)
+      );
+      const unsubRoutes = onSnapshot(
+        routeQuery,
+        (snapshot) => {
           if (!auth.currentUser) return;
-          if (docSnap.exists()) {
-            const routeData = {
-              routeId: docSnap.id,
-              ...docSnap.data(),
-            } as Route;
-            setRoute(routeData);
-
-            // Fetch Driver Info
-            if (routeData.assignedDriverId) {
-              try {
-                const driverDoc = await getDoc(
-                  doc(db, COLLECTIONS.USERS, routeData.assignedDriverId),
-                );
-                if (driverDoc.exists() && auth.currentUser) {
-                  setDriver(driverDoc.data() as User);
-                }
-              } catch {
-              // silently handle driver fetch error
-              }
-            }
-          }
+          const routesData = snapshot.docs.map((doc) => ({
+            routeId: doc.id,
+            ...doc.data(),
+          } as unknown as Route));
+          setMyRoutes(routesData);
           setIsLoading(false);
         },
         (error: any) => {
           if (error.code === "permission-denied") return;
+          console.error("MyRoutes listener error", error);
           setIsLoading(false);
-        },
+        }
       );
-      cleanups.push(unsubRoute);
+
+      return () => {
+        unsubRoutes();
+      };
+    }, [currentUser?.uid])
+  );
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!selectedRouteId) return;
+      const auth = getAuth();
+      const cleanups: (() => void)[] = [];
+      const routeData = myRoutes.find(r => r.routeId === selectedRouteId);
+
+      // Fetch Driver Info
+      if (routeData?.assignedDriverIds && routeData.assignedDriverIds.length > 0) {
+        Promise.all(
+          routeData.assignedDriverIds.map(driverId => 
+            getDoc(doc(db, COLLECTIONS.USERS, driverId))
+          )
+        ).then((driverDocs) => {
+          if (auth.currentUser) {
+            const fetchedDrivers = driverDocs
+              .filter(d => d.exists())
+              .map(d => d.data() as User);
+            setDrivers(fetchedDrivers);
+          }
+        }).catch(() => {
+          setDrivers([]);
+        });
+      } else if (routeData?.assignedDriverId) {
+        // Fallback for older data format
+        getDoc(doc(db, COLLECTIONS.USERS, routeData.assignedDriverId)).then((driverDoc) => {
+          if (driverDoc.exists() && auth.currentUser) {
+            setDrivers([driverDoc.data() as User]);
+          } else {
+            setDrivers([]);
+          }
+        }).catch(() => {
+          setDrivers([]);
+        });
+      } else {
+        setDrivers([]);
+      }
 
       // 2. Availability Count Listener
       const todayStr = format(new Date(), "yyyy-MM-dd");
       const q = query(
         collection(db, COLLECTIONS.AVAILABILITY),
-        where("routeId", "==", currentUser.routeId),
+        where("routeId", "==", selectedRouteId),
         where("date", "==", todayStr),
         where("role", "==", "student"),
         where("isAvailable", "==", true),
@@ -115,7 +149,7 @@ const MyRouteScreen: React.FC<MyRouteScreenProps> = ({ navigation }) => {
       return () => {
         cleanups.forEach((fn) => fn());
       };
-    }, [currentUser?.routeId])
+    }, [selectedRouteId, myRoutes])
   );
 
   const handlePhonePress = (phone: string) => {
@@ -132,21 +166,61 @@ const MyRouteScreen: React.FC<MyRouteScreenProps> = ({ navigation }) => {
     }
   };
 
+  // Auto select first route or reset if selected route is no longer valid
+  useEffect(() => {
+    if (myRoutes.length > 0) {
+      const isValidSelection = myRoutes.some(r => r.routeId === selectedRouteId);
+      if (!isValidSelection) {
+        setSelectedRouteId(myRoutes[0].routeId);
+      }
+    } else {
+      if (selectedRouteId !== null) {
+        setSelectedRouteId(null);
+      }
+    }
+  }, [myRoutes, selectedRouteId]);
+
   if (isLoading) {
     return <LoadingSpinner />;
   }
 
-  if (!route) {
+  if (myRoutes.length === 0) {
     return <EmptyState />;
+  }
+
+  const routeStopsInfo = getRouteStops(currentUser, route?.routeId || "");
+
+  if (!route) {
+    return <LoadingSpinner />;
   }
 
   return (
     <View style={styles.container}>
       {/* ── Header ── */}
       <View style={styles.header}>
-        <Text style={styles.headerLabel}>My Route</Text>
+        <Text style={styles.headerLabel}>{myRoutes.length > 1 ? "Selected Route" : "My Route"}</Text>
         <Text style={styles.headerTitle}>{route.routeName}</Text>
+        {!!route.description && (
+          <Text style={styles.headerDescription} numberOfLines={2}>
+            {route.description}
+          </Text>
+        )}
       </View>
+
+      {/* ── Route Selection Tabs ── */}
+      {myRoutes.length > 1 && (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.tabContainer} contentContainerStyle={styles.tabContentContainer}>
+          {myRoutes.map(r => (
+            <TouchableOpacity 
+              key={r.routeId} 
+              style={[styles.tabButton, selectedRouteId === r.routeId && styles.tabButtonActive]}
+              onPress={() => setSelectedRouteId(r.routeId)}
+            >
+              <Text style={[styles.tabText, selectedRouteId === r.routeId && styles.tabTextActive]}>{r.routeName}</Text>
+            </TouchableOpacity>
+          ))}
+        </ScrollView>
+      )}
 
       <ScrollView showsVerticalScrollIndicator={false}>
         {/* ── Map Section ── */}
@@ -154,11 +228,19 @@ const MyRouteScreen: React.FC<MyRouteScreenProps> = ({ navigation }) => {
           <View style={styles.mapCard}>
             <MapView
               ref={mapRef}
+              mapType="standard"
               style={styles.map}
+              initialRegion={{
+                latitude: 33.6844,
+                longitude: 73.0479,
+                latitudeDelta: 0.05,
+                longitudeDelta: 0.05,
+              }}
               onLayout={fitMapToMarkers}
               scrollEnabled={false}
               zoomEnabled={false}
             >
+              <UrlTile maximumZ={19} urlTemplate="https://a.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png" />
               {route.stops.map((stop: RideStop, index: number) => (
                 <Marker
                   key={`stop-${index}`}
@@ -206,33 +288,35 @@ const MyRouteScreen: React.FC<MyRouteScreenProps> = ({ navigation }) => {
         <View style={styles.section}>
           <View style={styles.sectionHeader}>
             <MaterialCommunityIcons name="steering" size={20} color={COLORS.primary} />
-            <Text style={styles.sectionTitle}>Assigned Driver</Text>
+            <Text style={styles.sectionTitle}>{drivers.length > 1 ? "Assigned Drivers" : "Assigned Driver"}</Text>
           </View>
-          {driver ? (
-            <Card style={styles.driverCard} elevation={0}>
-              <View style={styles.driverRow}>
-                <View style={styles.avatarContainer}>
-                  <AvatarComponent
-                    imageUrl={driver.profileImageUrl}
-                    name={driver.fullName}
-                    size={56}
-                  />
-                </View>
-                <View style={styles.driverInfo}>
-                  <Text style={styles.driverName}>{driver.fullName}</Text>
-                  <View style={styles.phoneRow}>
-                    <MaterialCommunityIcons name="phone" size={14} color={COLORS.textSecondary} />
-                    <Text style={styles.driverPhone}>{driver.phone}</Text>
+          {drivers.length > 0 ? (
+            drivers.map((driverItem, index) => (
+              <Card key={driverItem.uid || index} style={[styles.driverCard, index > 0 && { marginTop: 12 }]} elevation={0}>
+                <View style={styles.driverRow}>
+                  <View style={styles.avatarContainer}>
+                    <AvatarComponent
+                      imageUrl={driverItem.profileImageUrl ?? undefined}
+                      name={driverItem.fullName}
+                      size={56}
+                    />
                   </View>
+                  <View style={styles.driverInfo}>
+                    <Text style={styles.driverName}>{driverItem.fullName}</Text>
+                    <View style={styles.phoneRow}>
+                      <MaterialCommunityIcons name="phone" size={14} color={COLORS.textSecondary} />
+                      <Text style={styles.driverPhone}>{driverItem.phone}</Text>
+                    </View>
+                  </View>
+                  <TouchableOpacity 
+                    style={styles.callCircle}
+                    onPress={() => handlePhonePress(driverItem.phone)}
+                  >
+                    <MaterialCommunityIcons name="phone" size={20} color="white" />
+                  </TouchableOpacity>
                 </View>
-                <TouchableOpacity 
-                  style={styles.callCircle}
-                  onPress={() => handlePhonePress(driver.phone)}
-                >
-                  <MaterialCommunityIcons name="phone" size={20} color="white" />
-                </TouchableOpacity>
-              </View>
-            </Card>
+              </Card>
+            ))
           ) : (
             <View style={styles.noDriverBox}>
               <Text style={styles.noDriverText}>No driver assigned yet.</Text>
@@ -247,20 +331,44 @@ const MyRouteScreen: React.FC<MyRouteScreenProps> = ({ navigation }) => {
                 <Text style={styles.sectionTitle}>Route Details</Text>
             </View>
             <View style={styles.detailsRow}>
-                <View style={styles.detailBox}>
-                    <MaterialCommunityIcons name="bus-clock" size={22} color={COLORS.primary} />
-                    <Text style={styles.detailLabel}>Departs</Text>
-                    <Text style={styles.detailValue}>{route.departureTime}</Text>
-                </View>
-                <View style={styles.detailBox}>
-                    <MaterialCommunityIcons name="clock-end" size={22} color={COLORS.primary} />
-                    <Text style={styles.detailLabel}>Returns</Text>
-                    <Text style={styles.detailValue}>{route.returnTime || '—'}</Text>
-                </View>
+                {!!route.departureTime && (
+                    <View style={styles.detailBox}>
+                        <MaterialCommunityIcons name="bus-clock" size={22} color={COLORS.primary} />
+                        <Text style={styles.detailLabel}>Departs</Text>
+                        <Text style={styles.detailValue}>{route.departureTime}</Text>
+                    </View>
+                )}
+                {!!route.returnTime && (
+                    <View style={styles.detailBox}>
+                        <MaterialCommunityIcons name="clock-end" size={22} color={COLORS.primary} />
+                        <Text style={styles.detailLabel}>Returns</Text>
+                        <Text style={styles.detailValue}>{route.returnTime}</Text>
+                    </View>
+                )}
                 <View style={styles.detailBox}>
                     <MaterialCommunityIcons name="cash" size={22} color={COLORS.primary} />
                     <Text style={styles.detailLabel}>Monthly Fee</Text>
                     <Text style={styles.detailValue}>{formatPKR(route.feeAmount || 0)}</Text>
+                </View>
+            </View>
+        </View>
+
+        {/* ── My Stops ── */}
+        <View style={styles.section}>
+            <View style={styles.sectionHeader}>
+                <MaterialCommunityIcons name="map-marker-distance" size={20} color={COLORS.primary} />
+                <Text style={styles.sectionTitle}>My Stops</Text>
+            </View>
+            <View style={styles.detailsRow}>
+                <View style={styles.detailBox}>
+                    <MaterialCommunityIcons name="map-marker" size={22} color={COLORS.primary} />
+                    <Text style={styles.detailLabel}>Pickup Stop</Text>
+                    <Text style={styles.detailValue} numberOfLines={1}>{routeStopsInfo.pickupStop || "Not Assigned"}</Text>
+                </View>
+                <View style={styles.detailBox}>
+                    <MaterialCommunityIcons name="map-marker-check" size={22} color={COLORS.primary} />
+                    <Text style={styles.detailLabel}>Drop Stop</Text>
+                    <Text style={styles.detailValue} numberOfLines={1}>{routeStopsInfo.dropStop || "Not Assigned"}</Text>
                 </View>
             </View>
         </View>
@@ -295,17 +403,24 @@ const styles = StyleSheet.create({
   header: { backgroundColor: COLORS.primary, padding: 24, paddingTop: 60 },
   headerLabel: { color: 'white', opacity: 0.7, fontSize: 13, textTransform: 'uppercase', letterSpacing: 1 },
   headerTitle: { color: 'white', fontSize: 24, fontWeight: '700', marginTop: 4 },
+  headerDescription: { fontSize: 14, color: '#E2E8F0', marginTop: 4 },
   loadingContainer: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   emptyContainer: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 40 },
   emptyTitle: { fontSize: 20, fontWeight: '700', color: COLORS.text, marginTop: 16 },
   emptySub: { fontSize: 14, color: COLORS.textSecondary, textAlign: 'center', marginTop: 8 },
   mapCard: { height: 180, margin: 16, borderRadius: 16, overflow: 'hidden', backgroundColor: '#E5E7EB', elevation: 2, shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.1, shadowRadius: 4 },
-  map: { width: '100%', height: '100%' },
+  map: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: '#f1f5f9' },
   customMarker: { backgroundColor: COLORS.primary, width: 22, height: 22, borderRadius: 11, borderWidth: 2, borderColor: 'white', justifyContent: 'center', alignItems: 'center' },
   markerIndex: { color: 'white', fontSize: 9, fontWeight: 'bold' },
   section: { paddingHorizontal: 20, marginTop: 20 },
   sectionHeader: { flexDirection: 'row', alignItems: 'center', marginBottom: 12, gap: 8 },
   sectionTitle: { fontSize: 15, fontWeight: '700', color: '#374151' },
+  tabContainer: { backgroundColor: 'white', borderBottomWidth: 1, borderBottomColor: '#E5E7EB', maxHeight: 48, minHeight: 48 },
+  tabContentContainer: { paddingHorizontal: 16, alignItems: 'center', gap: 12 },
+  tabButton: { paddingVertical: 8, paddingHorizontal: 16, borderRadius: 20, backgroundColor: '#F3F4F6' },
+  tabButtonActive: { backgroundColor: COLORS.primary },
+  tabText: { fontSize: 14, fontWeight: '600', color: COLORS.textSecondary },
+  tabTextActive: { color: 'white' },
   timelineContainer: { backgroundColor: 'white', borderRadius: 16, padding: 20, borderWidth: 1, borderColor: '#F3F4F6', elevation: 1 },
   timelineItem: { flexDirection: 'row', minHeight: 60 },
   timelineLabel: { width: 30, alignItems: 'center' },

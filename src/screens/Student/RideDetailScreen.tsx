@@ -8,7 +8,7 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { Text, Button } from 'react-native-paper';
-import MapView, { Marker, Polyline } from 'react-native-maps';
+import MapView, { Marker, Polyline, UrlTile } from 'react-native-maps';
 import { db } from '@config/firebase';
 import { COLLECTIONS } from '@config/firebaseCollections';
 import { doc, getDoc, Timestamp } from 'firebase/firestore';
@@ -103,6 +103,7 @@ export const RideDetailScreen: React.FC<RideDetailScreenProps> = ({ route, navig
       <ScrollView style={styles.scroll} contentContainerStyle={{ paddingBottom: 100 }}>
         {/* Map */}
         <MapView
+          mapType="standard"
           style={styles.map}
           initialRegion={{
             latitude: (ride.startLocation.latitude + ride.endLocation.latitude) / 2,
@@ -111,6 +112,7 @@ export const RideDetailScreen: React.FC<RideDetailScreenProps> = ({ route, navig
             longitudeDelta: Math.abs(ride.startLocation.longitude - ride.endLocation.longitude) * 2 + 0.05,
           }}
         >
+          <UrlTile maximumZ={19} urlTemplate="https://a.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png" />
           <Marker coordinate={{ latitude: ride.startLocation.latitude, longitude: ride.startLocation.longitude }} pinColor="green" title="Start" description={ride.startLocation.name} />
           <Marker coordinate={{ latitude: ride.endLocation.latitude, longitude: ride.endLocation.longitude }} pinColor="red" title="End" description={ride.endLocation.name} />
           <Polyline coordinates={allMapCoords} strokeColor={COLORS.primary} strokeWidth={4} />
@@ -203,7 +205,7 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.background },
   loadingContainer: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   scroll: { flex: 1 },
-  map: { height: 220 },
+  map: { width: '100%', height: 220, backgroundColor: '#f1f5f9' },
   section: { padding: SPACING.md },
   routeTitle: { fontSize: FONTS.xxl, fontWeight: 'bold', color: COLORS.primary, marginBottom: 4 },
   timeText: { color: COLORS.textSecondary, fontSize: FONTS.md },

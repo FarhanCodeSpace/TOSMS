@@ -15,13 +15,15 @@ import {
   collection,
   query,
   where,
-  limit,
   onSnapshot,
+  doc,
 } from "firebase/firestore";
 import { useAuth } from "@hooks/useAuth";
+import { getDriverRouteQueries } from "@utils/driverRoutes";
 import { COLORS, FONTS } from "@constants/theme";
 import { formatDistanceToNow, format } from "date-fns";
 import AvatarComponent from "@components/common/Avatar";
+import { getPakistanTodayString } from "@utils/dateHelpers";
 
 const getInitials = (name: string): string => {
   if (!name) return "";
@@ -41,64 +43,131 @@ const getVehicleIcon = (type?: string): any => {
 
 const formatTime = (time: any) => {
   if (!time) return "N/A";
-  if (typeof time === "string") return time;
-  if (time.toDate) return format(time.toDate(), "h:mm a");
-  if (time instanceof Date) return format(time, "h:mm a");
+  if (typeof time === "string") {
+    if (/^\d{1,2}:\d{2}/.test(time)) {
+      const [hoursStr, minutesStr] = time.split(':');
+      let hours = parseInt(hoursStr, 10);
+      const ampm = hours >= 12 ? 'PM' : 'AM';
+      hours = hours % 12;
+      hours = hours ? hours : 12;
+      const formattedHours = hours < 10 ? `0${hours}` : hours;
+      return `${formattedHours}:${minutesStr.substring(0, 2)} ${ampm}`;
+    }
+    return time;
+  }
+  if (time.toDate) return format(time.toDate(), "hh:mm a");
+  if (time instanceof Date) return format(time, "hh:mm a");
   return String(time);
 };
 
 export const DriverProfileScreen: React.FC = () => {
   const { currentUser, logout } = useAuth();
   const [totalRides, setTotalRides] = useState(0);
-  const [route, setRoute] = useState<any>(null);
+  const [myRoutes, setMyRoutes] = useState<any[]>([]);
   const [loadingRoute, setLoadingRoute] = useState(true);
+  const [todayRideIds, setTodayRideIds] = useState<string[]>([]);
+  const [todayRating, setTodayRating] = useState(0);
 
   useEffect(() => {
     if (!currentUser?.uid) return;
 
     setLoadingRoute(true);
 
+    const todayStr = getPakistanTodayString();
     const statsQuery = query(
       collection(db, COLLECTIONS.RIDES),
       where("driverId", "==", currentUser.uid),
       where("status", "==", "completed"),
+      where("date", "==", todayStr)
     );
     const unsubscribeStats = onSnapshot(
       statsQuery,
       (snap) => {
-        setTotalRides(snap.size);
+        const activeRouteIds: string[] =
+          (currentUser?.assignedRouteIds?.length || 0) > 0
+            ? (currentUser?.assignedRouteIds as string[])
+            : currentUser?.routeId
+            ? [currentUser.routeId]
+            : [];
+
+        const validRides = snap.docs.filter((d) => {
+          const rId = d.data().routeId;
+          return rId && activeRouteIds.includes(rId);
+        });
+
+        setTotalRides(validRides.length);
+        const rideIds = validRides.map((d) => d.id);
+        setTodayRideIds((prev) => {
+          if (
+            prev.length === rideIds.length &&
+            prev.every((v, i) => v === rideIds[i])
+          )
+            return prev;
+          return rideIds;
+        });
       },
       () => {
         // silently handle stats error
       },
     );
 
-    const routeQuery = query(
-      collection(db, COLLECTIONS.ROUTES),
-      where("assignedDriverId", "==", currentUser.uid),
-      limit(1),
-    );
-    const unsubscribeRoute = onSnapshot(
-      routeQuery,
-      (snap) => {
-        if (!snap.empty) {
-          setRoute(snap.docs[0].data());
-        } else {
-          setRoute(null);
-        }
-        setLoadingRoute(false);
-      },
-      () => {
-        // silently handle route error
-        setLoadingRoute(false);
-      },
-    );
+    let routeUnsubs: (() => void)[] = [];
+    const queries = getDriverRouteQueries(currentUser);
+    
+    if (queries.length === 0) {
+      setMyRoutes([]);
+      setLoadingRoute(false);
+    } else {
+      const routesMap = new Map<string, any>();
+      queries.forEach((q) => {
+        const unsub = onSnapshot(q, (snapshot) => {
+          snapshot.docChanges().forEach((change) => {
+            if (change.type === 'removed') {
+              routesMap.delete(change.doc.id);
+            } else {
+              routesMap.set(change.doc.id, { id: change.doc.id, ...change.doc.data() });
+            }
+          });
+          setMyRoutes(Array.from(routesMap.values()));
+          setLoadingRoute(false);
+        }, () => {
+          setLoadingRoute(false);
+        });
+        routeUnsubs.push(unsub);
+      });
+    }
 
     return () => {
       unsubscribeStats();
-      unsubscribeRoute();
+      routeUnsubs.forEach(unsub => unsub());
     };
-  }, [currentUser?.uid]);
+  }, [currentUser?.uid, currentUser?.assignedRouteIds?.join(','), currentUser?.routeId]);
+
+  useEffect(() => {
+    if (todayRideIds.length === 0) {
+      setTodayRating(0);
+      return;
+    }
+
+    const reviewsQuery = query(
+      collection(db, COLLECTIONS.REVIEWS),
+      where("rideId", "in", todayRideIds),
+    );
+
+    const unsubReviews = onSnapshot(reviewsQuery, (snap) => {
+      if (snap.empty) {
+        setTodayRating(0);
+        return;
+      }
+      let sum = 0;
+      snap.docs.forEach((d) => {
+        sum += d.data().rating || 0;
+      });
+      setTodayRating(sum / snap.size);
+    });
+
+    return () => unsubReviews();
+  }, [todayRideIds]);
 
   const handleLogout = () => {
     Alert.alert("Logout", "Are you sure you want to logout?", [
@@ -124,7 +193,7 @@ export const DriverProfileScreen: React.FC = () => {
       {/* Header Section */}
       <View style={styles.header}>
         <AvatarComponent
-          imageUrl={avatarSource}
+          imageUrl={avatarSource || undefined}
           name={currentUser?.fullName || ""}
           size={88}
         />
@@ -160,7 +229,7 @@ export const DriverProfileScreen: React.FC = () => {
           <View style={styles.statusCol}>
             <MaterialCommunityIcons name="star" size={20} color="#F59E0B" />
             <Text style={styles.statusValue}>
-              {(currentUser?.rating || 0).toFixed(1)}
+              {todayRating.toFixed(1)}
             </Text>
             <Text style={styles.statusLabel}>Rating</Text>
           </View>
@@ -187,8 +256,10 @@ export const DriverProfileScreen: React.FC = () => {
               size={20}
               color={COLORS.primary}
             />
-            <Text style={styles.statusValue}>{route ? "1" : "0"}</Text>
-            <Text style={styles.statusLabel}>Route</Text>
+            <Text style={styles.statusValue}>
+              {currentUser?.assignedRouteIds?.length || (currentUser?.routeId ? 1 : 0)}
+            </Text>
+            <Text style={styles.statusLabel}>Routes</Text>
           </View>
         </View>
 
@@ -235,7 +306,7 @@ export const DriverProfileScreen: React.FC = () => {
           </View>
         </View>
 
-        {/* Route Card */}
+        {/* Routes Section */}
         <View style={[styles.card, { marginTop: 12 }]}>
           <View style={styles.cardHeader}>
             <MaterialCommunityIcons
@@ -243,45 +314,61 @@ export const DriverProfileScreen: React.FC = () => {
               size={18}
               color={COLORS.primary}
             />
-            <Text style={styles.cardHeaderTitle}>My Route</Text>
+            <Text style={styles.cardHeaderTitle}>
+              {myRoutes.length > 1 ? "My Routes" : "My Route"}
+            </Text>
           </View>
           <View style={styles.cardContent}>
             {loadingRoute ? (
               <ActivityIndicator color={COLORS.primary} />
-            ) : route ? (
-              <View>
-                <Text style={styles.routeName}>
-                  {route.routeName || route.name}
-                </Text>
-                <View style={styles.infoRow}>
-                  <Text style={styles.infoLabel}>Departure</Text>
-                  <View style={{ flexDirection: "row", alignItems: "center" }}>
-                    <MaterialCommunityIcons
-                      name="clock-outline"
-                      size={14}
-                      color={COLORS.text}
-                      style={{ marginRight: 4 }}
-                    />
-                    <Text style={styles.infoValue}>
-                      {formatTime(route.departureTime)}
+            ) : myRoutes.length > 0 ? (
+              myRoutes.map((r, index) => (
+                <View key={r.id || index} style={index > 0 ? { marginTop: 16, paddingTop: 16, borderTopWidth: 1, borderTopColor: COLORS.outline } : {}}>
+                  <Text style={styles.routeName}>
+                    {r.routeName || r.name}
+                  </Text>
+                  
+                  {!!r.departureTime && (
+                    <View style={styles.infoRow}>
+                      <Text style={styles.infoLabel}>Departure</Text>
+                      <View style={{ flexDirection: "row", alignItems: "center" }}>
+                        <MaterialCommunityIcons
+                          name="clock-outline"
+                          size={14}
+                          color={COLORS.text}
+                          style={{ marginRight: 4 }}
+                        />
+                        <Text style={styles.infoValue}>
+                          {formatTime(r.departureTime)}
+                        </Text>
+                      </View>
+                    </View>
+                  )}
+
+                  {!!r.returnTime && (
+                    <View style={styles.infoRow}>
+                      <Text style={styles.infoLabel}>Return</Text>
+                      <View style={{ flexDirection: "row", alignItems: "center" }}>
+                        <MaterialCommunityIcons
+                          name="clock-outline"
+                          size={14}
+                          color={COLORS.text}
+                          style={{ marginRight: 4 }}
+                        />
+                        <Text style={styles.infoValue}>
+                          {formatTime(r.returnTime)}
+                        </Text>
+                      </View>
+                    </View>
+                  )}
+                  
+                  {!r.departureTime && !r.returnTime && (
+                    <Text style={[styles.infoValue, { fontStyle: "italic", color: COLORS.textSecondary, marginTop: 4 }]}>
+                      Schedule not set
                     </Text>
-                  </View>
+                  )}
                 </View>
-                <View style={styles.infoRow}>
-                  <Text style={styles.infoLabel}>Return</Text>
-                  <View style={{ flexDirection: "row", alignItems: "center" }}>
-                    <MaterialCommunityIcons
-                      name="clock-outline"
-                      size={14}
-                      color={COLORS.text}
-                      style={{ marginRight: 4 }}
-                    />
-                    <Text style={styles.infoValue}>
-                      {formatTime(route.returnTime)}
-                    </Text>
-                  </View>
-                </View>
-              </View>
+              ))
             ) : (
               <Text style={styles.noRouteText}>No route assigned</Text>
             )}

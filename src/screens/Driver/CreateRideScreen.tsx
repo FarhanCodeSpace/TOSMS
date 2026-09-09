@@ -18,7 +18,7 @@ import {
   useTheme,
 } from "react-native-paper";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
-import MapView, { Marker, MarkerDragStartEndEvent } from "react-native-maps";
+import MapView, { Marker, MarkerDragStartEndEvent, UrlTile } from "react-native-maps";
 import * as Location from "expo-location";
 import DateTimePicker, {
   DateTimePickerEvent,
@@ -37,6 +37,7 @@ import {
 } from "firebase/firestore";
 import { useAuth } from "@hooks/useAuth";
 import { COLORS, SPACING } from "@constants/theme";
+import { getDriverRouteQueries } from "@utils/driverRoutes";
 import { StackNavigationProp } from "@react-navigation/stack";
 import { DriverHomeStackParamList } from "@navigation/types";
 import { getPakistanTodayString } from "@utils/dateHelpers";
@@ -65,14 +66,12 @@ const CreateRideScreen: React.FC<CreateRideScreenProps> = ({ navigation }) => {
       if (!currentUser?.uid) return;
 
       try {
-        const routeQuery = query(
-          collection(db, COLLECTIONS.ROUTES),
-          where("assignedDriverId", "==", currentUser.uid),
-        );
-        const routeSnap = await getDocs(routeQuery);
+        const routeQueries = getDriverRouteQueries(currentUser);
+        const snaps = await Promise.all(routeQueries.map((q: any) => getDocs(q)));
+        const allDocs = snaps.flatMap((s: any) => s.docs);
 
-        if (isMounted && !routeSnap.empty) {
-          setAssignedRouteId(routeSnap.docs[0].id);
+        if (isMounted && allDocs.length > 0) {
+          setAssignedRouteId(allDocs[0].id);
         }
       } catch (error) {
         console.error("Error loading assigned route:", error);
@@ -272,6 +271,7 @@ const CreateRideScreen: React.FC<CreateRideScreenProps> = ({ navigation }) => {
         style={styles.input}
       />
       <MapView
+        mapType="standard"
         style={styles.map}
         initialRegion={{
           ...startLoc,
@@ -286,6 +286,7 @@ const CreateRideScreen: React.FC<CreateRideScreenProps> = ({ navigation }) => {
           )
         }
       >
+        <UrlTile maximumZ={19} urlTemplate="https://a.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png" />
         <Marker
           coordinate={startLoc}
           draggable
@@ -308,6 +309,7 @@ const CreateRideScreen: React.FC<CreateRideScreenProps> = ({ navigation }) => {
         style={styles.input}
       />
       <MapView
+        mapType="standard"
         style={styles.map}
         initialRegion={{ ...endLoc, latitudeDelta: 0.05, longitudeDelta: 0.05 }}
         onPress={(e) =>
@@ -318,6 +320,7 @@ const CreateRideScreen: React.FC<CreateRideScreenProps> = ({ navigation }) => {
           )
         }
       >
+        <UrlTile maximumZ={19} urlTemplate="https://a.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png" />
         <Marker
           coordinate={endLoc}
           draggable
@@ -577,7 +580,7 @@ const styles = StyleSheet.create({
     marginBottom: 8,
     marginTop: 8,
   },
-  map: { height: 200, marginBottom: SPACING.md, borderRadius: 8 },
+  map: { width: '100%', height: 200, marginBottom: SPACING.md, borderRadius: 8, backgroundColor: '#f1f5f9' },
   stopInputRow: {
     flexDirection: "row",
     alignItems: "center",

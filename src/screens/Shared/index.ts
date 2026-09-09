@@ -1,3 +1,3 @@
-import DriverPendingScreen from "./DriverPendingScreen";
+import PendingApprovalScreen from "./PendingApprovalScreen";
 
-export { DriverPendingScreen };
+export { PendingApprovalScreen };

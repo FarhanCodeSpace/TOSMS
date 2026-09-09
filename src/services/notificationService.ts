@@ -158,6 +158,12 @@ export function setupNotificationListeners(
             params: { rideId: data.rideId } 
           });
           break;
+        case "early_ride_request":
+          // Driver: open Home where the Early Ride Requests section is visible.
+          if (data.role === "driver") {
+            navigationRef.navigate("DriverHome");
+          }
+          break;
         case "payment_verified":
           navigationRef.navigate("StudentHome", { screen: "PaymentHistory" });
           break;

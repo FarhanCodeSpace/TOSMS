@@ -1,9 +1,13 @@
 import { format } from 'date-fns';
 
-export const getPakistanTodayString = (): string => {
-  const now = new Date();
-  const pakistanTime = new Date(now.getTime() + (5 * 60 * 60 * 1000));
+export const getPakistanDateString = (date?: Date): string => {
+  const targetDate = date || new Date();
+  const pakistanTime = new Date(targetDate.getTime() + (5 * 60 * 60 * 1000));
   return pakistanTime.toISOString().split('T')[0];
+};
+
+export const getPakistanTodayString = (): string => {
+  return getPakistanDateString(new Date());
 };
 
 export const getPakistanTomorrowString = (): string => {

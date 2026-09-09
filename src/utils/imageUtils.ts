@@ -13,7 +13,7 @@ export const uploadFileToStorage = async (
   storagePath: string,
 ): Promise<string> => {
   try {
-    console.log(`[ImageKit] Starting upload for path: ${storagePath}`);
+    // console.log(`[ImageKit] Starting upload for path: ${storagePath}`);
 
     // 1. Read local image as raw Base64 (no data: prefix)
     const base64 = await FileSystem.readAsStringAsync(uri, {
@@ -46,13 +46,13 @@ export const uploadFileToStorage = async (
     });
 
     const data = await response.json();
-    console.log(`[ImageKit] Response (${response.status}):`, data);
+    // console.log(`[ImageKit] Response (${response.status}):`, data);
 
     if (!response.ok) {
       throw new Error(`ImageKit upload failed (${response.status}): ${data.message}`);
     }
 
-    console.log(`[ImageKit] Upload success! URL: ${data.url}`);
+    // console.log(`[ImageKit] Upload success! URL: ${data.url}`);
     return data.url as string;
 
   } catch (error: any) {

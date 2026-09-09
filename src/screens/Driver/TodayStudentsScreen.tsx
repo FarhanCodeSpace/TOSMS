@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { View, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator } from 'react-native';
+import { View, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator, ScrollView } from 'react-native';
 import { Text, Avatar, ProgressBar } from 'react-native-paper';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { StatusBar } from 'expo-status-bar';
@@ -7,7 +7,10 @@ import { db } from '@config/firebase';
 import { COLLECTIONS } from '@config/firebaseCollections';
 import { collection, query, where, getDocs, doc, getDoc, onSnapshot } from 'firebase/firestore';
 import { getAuth } from "firebase/auth";
-import { COLORS } from '@constants/theme';
+import { COLORS, SPACING } from '@constants/theme';
+import { getDriverRouteQueries } from "@utils/driverRoutes";
+import { getRouteStops } from "@utils/routeStops";
+import { Route, User } from '../../types';
 import { format } from 'date-fns';
 import { getPakistanTodayString } from '@utils/dateHelpers';
 import { useAuth } from '@hooks/useAuth';
@@ -18,6 +21,7 @@ const TodayStudentsScreen: React.FC<any> = ({ navigation, route }) => {
   
   const date = paramDate || getPakistanTodayString();
   const [routeId, setRouteId] = useState(paramRouteId || '');
+  const [routes, setRoutes] = useState<(Route & { routeId: string })[]>([]);
 
   const [students, setStudents] = useState<any[]>([]);
   const [availabilityMap, setAvailabilityMap] = useState<Record<string, any>>({});
@@ -25,85 +29,133 @@ const TodayStudentsScreen: React.FC<any> = ({ navigation, route }) => {
   const [routeName, setRouteName] = useState('');
   const [selectedTab, setSelectedTab] = useState<'available' | 'unavailable' | 'noResponse'>('available');
 
+  // 1. Reactive listener for the route(s)
   useEffect(() => {
-    if (!paramRouteId && currentUser?.uid) {
-      // Auto-fetch driver's route if param is missing
-      const fetchDriverRoute = async () => {
-        try {
-          const q = query(
-            collection(db, COLLECTIONS.ROUTES),
-            where('assignedDriverId', '==', currentUser.uid)
-          );
-          const snap = await getDocs(q);
-          if (!snap.empty) {
-            setRouteId(snap.docs[0].id);
-          } else {
-            setLoading(false);
-          }
-        } catch (error) {
-           console.error('Error auto-fetching route:', error);
-           setLoading(false);
-        }
-      };
-      fetchDriverRoute();
-    }
-  }, [paramRouteId, currentUser?.uid]);
+    if (!currentUser?.uid) return;
 
+    const queries = getDriverRouteQueries(currentUser);
+    const routesMap = new Map<string, Route & { routeId: string }>();
+    const cleanups: (() => void)[] = [];
+    
+    let currentSelectedId = routeId;
+
+    if (queries.length === 0) {
+      setRoutes([]);
+      setRouteId('');
+      setLoading(false);
+      return;
+    }
+
+    queries.forEach(q => {
+      const unsub = onSnapshot(q, (snapshot) => {
+        snapshot.docChanges().forEach(change => {
+          if (change.type === 'removed') {
+            routesMap.delete(change.doc.id);
+          } else {
+            routesMap.set(change.doc.id, { routeId: change.doc.id, ...change.doc.data() } as Route & { routeId: string });
+          }
+        });
+        const routesArray = Array.from(routesMap.values());
+        setRoutes(routesArray);
+        
+        if (routesArray.length > 0 && !currentSelectedId) {
+          setRouteId(routesArray[0].routeId);
+          currentSelectedId = routesArray[0].routeId;
+        } else if (routesArray.length === 0) {
+          setRouteId('');
+          currentSelectedId = '';
+        }
+        
+        // Find selected route to set its name
+        if (currentSelectedId) {
+          const selectedRoute = routesArray.find(r => r.routeId === currentSelectedId);
+          if (selectedRoute) {
+            setRouteName(selectedRoute.routeName || '');
+          }
+        }
+        
+        setLoading(false);
+      });
+      cleanups.push(unsub);
+    });
+
+    return () => cleanups.forEach(fn => fn());
+  }, [currentUser?.uid, currentUser?.assignedRouteIds?.join(','), currentUser?.routeId]);
+
+  // 2. Fetch students when route or its studentIds change
   useEffect(() => {
-    if (!routeId) return;
-    const loadData = async () => {
+    if (!routeId) {
+      setStudents([]);
+      setAvailabilityMap({});
+      return;
+    }
+
+    const activeRoute = routes.find(r => r.routeId === routeId);
+    if (!activeRoute) return;
+    
+    setRouteName(activeRoute.routeName || '');
+
+    const studentIds: string[] = activeRoute.studentIds || [];
+    if (studentIds.length === 0) {
+      setStudents([]);
+      setAvailabilityMap({});
+      return;
+    }
+
+    const fetchStudents = async () => {
       try {
         setLoading(true);
-        // 1. Fetch route document
-        const routeSnap = await getDoc(doc(db, COLLECTIONS.ROUTES, routeId));
-        if (!routeSnap.exists()) {
-          setLoading(false);
-          return;
-        }
-        const routeData = routeSnap.data();
-        setRouteName(routeData.routeName || '');
-        const studentIds: string[] = routeData.studentIds || [];
-
-        // 2. Fetch all student user documents
         const studentDocs = await Promise.all(
           studentIds.map(uid => getDoc(doc(db, COLLECTIONS.USERS, uid)))
         );
         const studentList = studentDocs
-          .filter(d => d.exists())
-          .map(d => ({ uid: d.id, ...d.data() }));
+          .filter((d: any) => d.exists())
+          .map((d: any) => ({ uid: d.id, ...d.data() }));
         setStudents(studentList);
-
-        // 3. Set up real-time availability listeners for each student
-        const auth = getAuth();
-        const unsubscribers: (() => void)[] = [];
-        studentIds.forEach(uid => {
-          const availDocId = uid + '_' + date;
-          const unsub = onSnapshot(
-            doc(db, COLLECTIONS.AVAILABILITY, availDocId),
-            (snap) => {
-              if (!auth.currentUser) return;
-              setAvailabilityMap(prev => ({
-                ...prev,
-                [uid]: snap.exists() ? snap.data() : null
-              }));
-            },
-            (error: any) => {
-              if (error.code === 'permission-denied') return;
-              console.error("Student availability listener error:", error);
-            }
-          );
-          unsubscribers.push(unsub);
-        });
-
-        setLoading(false);
-        return () => unsubscribers.forEach(fn => fn());
       } catch (error) {
-        console.error('TodayStudentsScreen error:', error);
+        console.error('Error fetching students:', error);
+      } finally {
         setLoading(false);
       }
     };
-    loadData();
-  }, [routeId, date]);
+    fetchStudents();
+  }, [routeId, routes.find(r => r.routeId === routeId)?.studentIds?.join(',')]);
+
+  // 3. Reactive listener for student availability
+  useEffect(() => {
+    if (students.length === 0) {
+      setAvailabilityMap({});
+      return;
+    }
+
+    const auth = getAuth();
+    const unsubscribers: (() => void)[] = [];
+
+    students.forEach(student => {
+      const q = query(
+        collection(db, COLLECTIONS.AVAILABILITY),
+        where("userId", "==", student.uid),
+        where("date", "==", date)
+      );
+      const unsub = onSnapshot(
+        q,
+        (querySnapshot) => {
+          if (!auth.currentUser) return;
+          setAvailabilityMap(prev => ({
+            ...prev,
+            [student.uid]: !querySnapshot.empty ? querySnapshot.docs[0].data() : null
+          }));
+        },
+        (error: any) => {
+          if (error.code === 'permission-denied') return;
+          console.error("Student availability listener error:", error);
+        }
+      );
+      unsubscribers.push(unsub);
+    });
+
+    return () => unsubscribers.forEach(fn => fn());
+  }, [students.map(s => s.uid).join(','), date]);
 
   const availableStudents = students.filter(s =>
     availabilityMap[s.uid] !== undefined &&
@@ -159,6 +211,8 @@ const TodayStudentsScreen: React.FC<any> = ({ navigation, route }) => {
       statusTextColor = '#DC2626';
     }
 
+    const stops = getRouteStops(item, routeId);
+
     return (
       <View style={styles.card}>
         <View style={[styles.cardAccent, { backgroundColor: accentColor }]} />
@@ -170,9 +224,15 @@ const TodayStudentsScreen: React.FC<any> = ({ navigation, route }) => {
           )}
           <View style={styles.studentInfo}>
             <Text style={styles.studentName}>{item.fullName}</Text>
-            <View style={styles.stopRow}>
-              <MaterialCommunityIcons name="map-marker" size={13} color={COLORS.textSecondary} />
-              <Text style={styles.stopText}>{item.pickupStop || 'No pickup stop'}</Text>
+            <View style={styles.stopsContainer}>
+              <View style={styles.stopRow}>
+                <MaterialCommunityIcons name="map-marker" size={13} color={COLORS.textSecondary} />
+                <Text style={styles.stopText} numberOfLines={1}>Pick: {stops.pickupStop || 'Not assigned'}</Text>
+              </View>
+              <View style={styles.stopRow}>
+                <MaterialCommunityIcons name="map-marker-check" size={13} color={COLORS.textSecondary} />
+                <Text style={styles.stopText} numberOfLines={1}>Drop: {stops.dropStop || 'Not assigned'}</Text>
+              </View>
             </View>
           </View>
           <View style={[styles.statusPill, { backgroundColor: statusBg }]}>
@@ -191,13 +251,37 @@ const TodayStudentsScreen: React.FC<any> = ({ navigation, route }) => {
       
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity style={styles.backButton} onPress={() => navigation.goBack()}>
-          <MaterialCommunityIcons name="arrow-left" size={24} color="white" />
-        </TouchableOpacity>
-        <View style={styles.headerTitleContainer}>
-          <Text style={styles.headerTitle}>Students</Text>
-          <Text style={styles.headerSubtitle}>{formattedDate}</Text>
+        <View style={styles.headerTop}>
+          <TouchableOpacity style={styles.backButton} onPress={() => navigation.goBack()}>
+            <MaterialCommunityIcons name="arrow-left" size={24} color="white" />
+          </TouchableOpacity>
+          <View style={styles.headerTitleContainer}>
+            <Text style={styles.headerTitle}>{routeId && routeName ? routeName : 'Students'}</Text>
+            <Text style={styles.headerSubtitle}>{routeId && routeName ? 'Today\'s Students' : formattedDate}</Text>
+          </View>
         </View>
+
+        {routes.length > 1 && (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 16 }}>
+            {routes.map(r => (
+              <TouchableOpacity
+                key={r.routeId}
+                style={[
+                  styles.routeSelectorChip,
+                  routeId === r.routeId && styles.routeSelectorChipActive
+                ]}
+                onPress={() => setRouteId(r.routeId)}
+              >
+                <Text style={[
+                  styles.routeSelectorChipText,
+                  routeId === r.routeId && styles.routeSelectorChipTextActive
+                ]}>
+                  {r.routeName}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+        )}
       </View>
 
       {/* Progress Card */}
@@ -271,6 +355,8 @@ const styles = StyleSheet.create({
     paddingTop: 48,
     paddingBottom: 20,
     paddingHorizontal: 20,
+  },
+  headerTop: {
     flexDirection: 'row',
     alignItems: 'center',
   },
@@ -278,6 +364,24 @@ const styles = StyleSheet.create({
   headerTitleContainer: { flex: 1 },
   headerTitle: { fontSize: 20, fontWeight: '700', color: 'white' },
   headerSubtitle: { fontSize: 13, color: 'white', opacity: 0.7 },
+  routeSelectorChip: {
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 20,
+    backgroundColor: 'rgba(255,255,255,0.15)',
+    marginRight: 8,
+  },
+  routeSelectorChipActive: {
+    backgroundColor: '#fff',
+  },
+  routeSelectorChipText: {
+    color: '#fff',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  routeSelectorChipTextActive: {
+    color: COLORS.primary,
+  },
   progressCard: {
     backgroundColor: 'white',
     marginHorizontal: 16,
@@ -336,10 +440,11 @@ const styles = StyleSheet.create({
     padding: 14,
     paddingLeft: 17,
   },
-  studentInfo: { flex: 1, marginLeft: 12 },
+  studentInfo: { flex: 1, marginLeft: 12, marginRight: 8 },
   studentName: { fontSize: 14, fontWeight: '600', color: COLORS.text },
-  stopRow: { flexDirection: 'row', alignItems: 'center', marginTop: 4, gap: 4 },
-  stopText: { fontSize: 12, color: COLORS.textSecondary },
+  stopsContainer: { marginTop: 4 },
+  stopRow: { flexDirection: 'row', alignItems: 'center', marginTop: 2, gap: 4 },
+  stopText: { fontSize: 11, color: COLORS.textSecondary, flex: 1 },
   statusPill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12 },
   statusPillText: { fontSize: 11, fontWeight: '700' },
   loaderContainer: { flex: 1, justifyContent: 'center', alignItems: 'center' },

@@ -19,7 +19,12 @@
         "backgroundColor": "#1A3C5E"
       },
       "softwareKeyboardLayoutMode": "pan",
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "config": {
+        "googleMaps": {
+          "apiKey": "YOUR_EXPO_PUBLIC_GOOGLE_MAPS_API_KEY_OR_HARDCODED_KEY"
+        }
+      }
     },
     "web": {
       "favicon": "./assets/favicon.png"

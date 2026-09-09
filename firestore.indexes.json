@@ -74,6 +74,38 @@
         {"fieldPath": "driverId", "order": "ASCENDING"},
         {"fieldPath": "createdAt", "order": "DESCENDING"}
       ]
+    },
+    {
+      "collectionGroup": "earlyRideRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "route", "order": "ASCENDING"},
+        {"fieldPath": "status", "order": "ASCENDING"}
+      ]
+    },
+    {
+      "collectionGroup": "earlyRideRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "status", "order": "ASCENDING"},
+        {"fieldPath": "createdAt", "order": "ASCENDING"}
+      ]
+    },
+    {
+      "collectionGroup": "earlyRideRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "status", "order": "ASCENDING"},
+        {"fieldPath": "assignedDriverIds", "order": "ASCENDING"}
+      ]
+    },
+    {
+      "collectionGroup": "earlyRideRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "acceptedDriverId", "order": "ASCENDING"},
+        {"fieldPath": "status", "order": "ASCENDING"}
+      ]
     }
   ],
   "fieldOverrides": []

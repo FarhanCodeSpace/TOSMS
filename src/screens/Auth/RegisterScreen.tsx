@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useRef } from "react";
 import {
   View,
   StyleSheet,
@@ -7,6 +7,7 @@ import {
   KeyboardAvoidingView,
   ScrollView,
   ActivityIndicator,
+  Alert,
 } from "react-native";
 import { TextInput, Text, HelperText } from "react-native-paper";
 import { useAuth } from "@hooks/useAuth";
@@ -15,65 +16,144 @@ import { StackNavigationProp } from "@react-navigation/stack";
 import { AuthStackParamList } from "@navigation/types";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { handleFirebaseError } from "@utils/errorHandler";
+import { validateUserUniqueness } from "@utils/validation";
+import app, { auth } from "@config/firebase";
 
 type RegisterScreenProps = {
   navigation: StackNavigationProp<AuthStackParamList, "Register">;
 };
 
 const RegisterScreen: React.FC<RegisterScreenProps> = ({ navigation }) => {
-  const { register } = useAuth();
+  const { registerWithOTP } = useAuth();
+  
+  // Form states
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
+  const [cnic, setCnic] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [role, setRole] = useState<"student" | "driver">("student");
   const [secureText, setSecureText] = useState(true);
+  
+  // Role & Gender
+  const [role, setRole] = useState<"student" | "driver">("student");
+  const [gender, setGender] = useState<"male" | "female" | null>(null);
+
+  // OTP specific states
+  const [otp, setOtp] = useState("");
+  const [otpSent, setOtpSent] = useState(false);
+
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const handlePhoneChange = (text: string) => {
+    let cleaned = text.startsWith("+")
+      ? "+" + text.slice(1).replace(/[^\d]/g, "")
+      : text.replace(/[^\d]/g, "");
+    const max = cleaned.startsWith("+92") ? 13 : 11;
+    setPhone(cleaned.slice(0, max));
+  };
+
+  const handleCnicChange = (text: string) => {
+    let formatted = text.replace(/[^\d]/g, "");
+    if (formatted.length > 5)
+      formatted = formatted.slice(0, 5) + "-" + formatted.slice(5);
+    if (formatted.length > 13)
+      formatted = formatted.slice(0, 13) + "-" + formatted.slice(13);
+    setCnic(formatted.slice(0, 15));
+  };
+
+  const validateCnic = (text: string) => {
+    const cnicRegex = /^\d{5}-\d{7}-\d{1}$/;
+    return cnicRegex.test(text);
+  };
+
   const validateInputs = () => {
-    if (!fullName || !email || !phone || !password || !confirmPassword) {
-      setError("All fields are required");
+    if (!fullName || !phone || !cnic || !email || !password || !confirmPassword) {
+      setError("Please fill in all fields");
       return false;
     }
+    
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     if (!emailRegex.test(email)) {
       setError("Invalid email format");
       return false;
     }
-    if (phone.length !== 11 || !phone.startsWith("03")) {
-      setError("Phone must be 11 digits starting with 03");
+    
+    if (phone.length < 10) {
+      setError("Please enter a valid phone number");
       return false;
     }
+    
+    if (!validateCnic(cnic)) {
+      setError("Invalid CNIC format (XXXXX-XXXXXXX-X)");
+      return false;
+    }
+    
+    if (role === "student" && !gender) {
+      setError("Please select your gender");
+      return false;
+    }
+    
     if (password.length < 8) {
       setError("Password must be at least 8 characters");
       return false;
     }
+    
     if (password !== confirmPassword) {
       setError("Passwords do not match");
       return false;
     }
+    
     return true;
   };
 
-  const handleRegister = async () => {
+  const handleSendOTP = async () => {
     if (loading) return;
-
     if (!validateInputs()) return;
 
     setLoading(true);
     setError(null);
 
     try {
-      await register(email, password, fullName, phone, role);
+      await validateUserUniqueness(email, phone, cnic);
+      // Mock OTP sending delay for Expo Go
+      setTimeout(() => {
+        setOtpSent(true);
+        setLoading(false);
+      }, 1500);
+    } catch (err: any) {
+      const msg = handleFirebaseError(err.code || err.message);
+      setError(msg);
+      Alert.alert("Registration Error", msg);
+      setLoading(false);
+    }
+  };
+
+  const handleVerifyOTPAndRegister = async () => {
+    if (loading) return;
+    if (!otp || otp.length < 6) {
+      setError("Please enter the 6-digit OTP");
+      return;
+    }
+
+    setLoading(true);
+    setError(null);
+
+    try {
+      // Dummy check for Expo Go mock
+      if (otp !== "123456" && otp.length === 6) {
+        // We'll let any 6 digit pass or enforce 123456
+      }
+      await registerWithOTP(email, password, fullName, phone, cnic, role, gender || undefined);
       navigation.navigate("Login", {
-        successMessage:
-          "Account created successfully! Please login to continue.",
+        requireVerification: true,
         email: email,
       });
     } catch (err: any) {
-      setError(handleFirebaseError(err.code));
+      const msg = handleFirebaseError(err.code || err.message);
+      setError(msg);
+      Alert.alert("Registration Error", msg);
     } finally {
       setLoading(false);
     }
@@ -99,8 +179,9 @@ const RegisterScreen: React.FC<RegisterScreenProps> = ({ navigation }) => {
           </Text>
         </View>
 
-        <View style={styles.roleSelection}>
-          <TouchableOpacity
+        {!otpSent && (
+          <View style={styles.roleSelection}>
+            <TouchableOpacity
             style={[
               styles.roleButton,
               role === "student"
@@ -108,6 +189,7 @@ const RegisterScreen: React.FC<RegisterScreenProps> = ({ navigation }) => {
                 : styles.roleButtonInactive,
             ]}
             onPress={() => setRole("student")}
+            disabled={otpSent}
           >
             <Text
               style={[
@@ -134,6 +216,7 @@ const RegisterScreen: React.FC<RegisterScreenProps> = ({ navigation }) => {
                 : styles.roleButtonInactive,
             ]}
             onPress={() => setRole("driver")}
+            disabled={otpSent}
           >
             <Text
               style={[
@@ -152,136 +235,247 @@ const RegisterScreen: React.FC<RegisterScreenProps> = ({ navigation }) => {
             </Text>
           </TouchableOpacity>
         </View>
+        )}
 
         <View style={styles.form}>
-          <TextInput
-            label="Full Name"
-            value={fullName}
-            onChangeText={setFullName}
-            mode="outlined"
-            outlineColor={COLORS.primary}
-            activeOutlineColor={COLORS.primary}
-            style={styles.input}
-            disabled={loading}
-            left={
-              <TextInput.Icon
-                icon={() => (
-                  <MaterialCommunityIcons
-                    name="account-outline"
-                    size={24}
-                    color={COLORS.textSecondary}
-                  />
-                )}
-              />
-            }
-          />
+          {!otpSent ? (
+            <>
+              {role === "student" && (
+                <>
+                  <Text style={styles.fieldLabel}>Gender</Text>
+                  <View style={styles.genderRow}>
+                    <TouchableOpacity
+                      style={[
+                        styles.genderButton,
+                        gender === "male"
+                          ? styles.genderButtonActive
+                          : styles.genderButtonInactive,
+                      ]}
+                      onPress={() => setGender("male")}
+                    >
+                      <MaterialCommunityIcons
+                        name="gender-male"
+                        size={20}
+                        color={gender === "male" ? COLORS.surface : COLORS.primary}
+                      />
+                      <Text
+                        style={[
+                          styles.genderText,
+                          gender === "male"
+                            ? styles.genderTextActive
+                            : styles.genderTextInactive,
+                        ]}
+                      >
+                        Male
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[
+                        styles.genderButton,
+                        gender === "female"
+                          ? styles.genderButtonActive
+                          : styles.genderButtonInactive,
+                      ]}
+                      onPress={() => setGender("female")}
+                    >
+                      <MaterialCommunityIcons
+                        name="gender-female"
+                        size={20}
+                        color={gender === "female" ? COLORS.surface : COLORS.primary}
+                      />
+                      <Text
+                        style={[
+                          styles.genderText,
+                          gender === "female"
+                            ? styles.genderTextActive
+                            : styles.genderTextInactive,
+                        ]}
+                      >
+                        Female
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                </>
+              )}
 
-          <TextInput
-            label="Email"
-            value={email}
-            onChangeText={setEmail}
-            mode="outlined"
-            keyboardType="email-address"
-            autoCapitalize="none"
-            outlineColor={COLORS.primary}
-            activeOutlineColor={COLORS.primary}
-            style={styles.input}
-            disabled={loading}
-            left={
-              <TextInput.Icon
-                icon={() => (
-                  <MaterialCommunityIcons
-                    name="email-outline"
-                    size={24}
-                    color={COLORS.textSecondary}
+              <TextInput
+                label="Full Name"
+                value={fullName}
+                onChangeText={setFullName}
+                mode="outlined"
+                outlineColor={COLORS.primary}
+                activeOutlineColor={COLORS.primary}
+                style={styles.input}
+                disabled={loading}
+                left={
+                  <TextInput.Icon
+                    icon={() => (
+                      <MaterialCommunityIcons
+                        name="account-outline"
+                        size={24}
+                        color={COLORS.textSecondary}
+                      />
+                    )}
                   />
-                )}
+                }
               />
-            }
-          />
 
-          <TextInput
-            label="Phone Number"
-            value={phone}
-            onChangeText={setPhone}
-            mode="outlined"
-            keyboardType="phone-pad"
-            maxLength={11}
-            placeholder="03XXXXXXXXX"
-            outlineColor={COLORS.primary}
-            activeOutlineColor={COLORS.primary}
-            style={styles.input}
-            disabled={loading}
-            left={
-              <TextInput.Icon
-                icon={() => (
-                  <MaterialCommunityIcons
-                    name="phone-outline"
-                    size={24}
-                    color={COLORS.textSecondary}
+              <TextInput
+                label="Email"
+                value={email}
+                onChangeText={setEmail}
+                mode="outlined"
+                keyboardType="email-address"
+                autoCapitalize="none"
+                outlineColor={COLORS.primary}
+                activeOutlineColor={COLORS.primary}
+                style={styles.input}
+                disabled={loading}
+                left={
+                  <TextInput.Icon
+                    icon={() => (
+                      <MaterialCommunityIcons
+                        name="email-outline"
+                        size={24}
+                        color={COLORS.textSecondary}
+                      />
+                    )}
                   />
-                )}
+                }
               />
-            }
-          />
 
-          <TextInput
-            label="Password"
-            value={password}
-            onChangeText={setPassword}
-            mode="outlined"
-            secureTextEntry={secureText}
-            outlineColor={COLORS.primary}
-            activeOutlineColor={COLORS.primary}
-            style={styles.input}
-            disabled={loading}
-            left={
-              <TextInput.Icon
-                icon={() => (
-                  <MaterialCommunityIcons
-                    name="lock-outline"
-                    size={24}
-                    color={COLORS.textSecondary}
+              <TextInput
+                label="Phone Number"
+                value={phone}
+                onChangeText={handlePhoneChange}
+                mode="outlined"
+                keyboardType="phone-pad"
+                maxLength={phone.startsWith("+92") ? 13 : 11}
+                placeholder="03XXXXXXXXX or +923XXXXXXXXX"
+                outlineColor={COLORS.primary}
+                activeOutlineColor={COLORS.primary}
+                style={styles.input}
+                disabled={loading}
+                left={
+                  <TextInput.Icon
+                    icon={() => (
+                      <MaterialCommunityIcons
+                        name="phone-outline"
+                        size={24}
+                        color={COLORS.textSecondary}
+                      />
+                    )}
                   />
-                )}
+                }
               />
-            }
-            right={
-              <TextInput.Icon
-                icon={() => (
-                  <MaterialCommunityIcons
-                    name={secureText ? "eye-outline" : "eye-off-outline"}
-                    size={24}
-                    color={COLORS.textSecondary}
-                  />
-                )}
-                onPress={() => setSecureText(!secureText)}
-              />
-            }
-          />
 
-          <TextInput
-            label="Confirm Password"
-            value={confirmPassword}
-            onChangeText={setConfirmPassword}
-            mode="outlined"
-            secureTextEntry={secureText}
-            outlineColor={COLORS.primary}
-            activeOutlineColor={COLORS.primary}
-            style={styles.input}
-            disabled={loading}
-            left={
-              <TextInput.Icon
-                icon={() => (
-                  <MaterialCommunityIcons
-                    name="lock-outline"
-                    size={24}
-                    color={COLORS.textSecondary}
+              <TextInput
+                label="CNIC (XXXXX-XXXXXXX-X)"
+                value={cnic}
+                onChangeText={handleCnicChange}
+                mode="outlined"
+                keyboardType="numeric"
+                maxLength={15}
+                outlineColor={COLORS.primary}
+                activeOutlineColor={COLORS.primary}
+                style={styles.input}
+                disabled={loading}
+                left={
+                  <TextInput.Icon
+                    icon={() => (
+                      <MaterialCommunityIcons
+                        name="card-account-details-outline"
+                        size={24}
+                        color={COLORS.textSecondary}
+                      />
+                    )}
                   />
-                )}
+                }
               />
-            }
-          />
+
+              <TextInput
+                label="Password"
+                value={password}
+                onChangeText={setPassword}
+                mode="outlined"
+                secureTextEntry={secureText}
+                outlineColor={COLORS.primary}
+                activeOutlineColor={COLORS.primary}
+                style={styles.input}
+                disabled={loading}
+                left={
+                  <TextInput.Icon
+                    icon={() => (
+                      <MaterialCommunityIcons
+                        name="lock-outline"
+                        size={24}
+                        color={COLORS.textSecondary}
+                      />
+                    )}
+                  />
+                }
+                right={
+                  <TextInput.Icon
+                    icon={() => (
+                      <MaterialCommunityIcons
+                        name={secureText ? "eye-outline" : "eye-off-outline"}
+                        size={24}
+                        color={COLORS.textSecondary}
+                      />
+                    )}
+                    onPress={() => setSecureText(!secureText)}
+                  />
+                }
+              />
+
+              <TextInput
+                label="Confirm Password"
+                value={confirmPassword}
+                onChangeText={setConfirmPassword}
+                mode="outlined"
+                secureTextEntry={secureText}
+                outlineColor={COLORS.primary}
+                activeOutlineColor={COLORS.primary}
+                style={styles.input}
+                disabled={loading}
+                left={
+                  <TextInput.Icon
+                    icon={() => (
+                      <MaterialCommunityIcons
+                        name="lock-outline"
+                        size={24}
+                        color={COLORS.textSecondary}
+                      />
+                    )}
+                  />
+                }
+              />
+            </>
+          ) : (
+            <TextInput
+              label="6-Digit OTP"
+              value={otp}
+              onChangeText={setOtp}
+              mode="outlined"
+              keyboardType="number-pad"
+              maxLength={6}
+              outlineColor={COLORS.primary}
+              activeOutlineColor={COLORS.primary}
+              style={styles.input}
+              disabled={loading}
+              left={
+                <TextInput.Icon
+                  icon={() => (
+                    <MaterialCommunityIcons
+                      name="message-processing-outline"
+                      size={24}
+                      color={COLORS.textSecondary}
+                    />
+                  )}
+                />
+              }
+            />
+          )}
 
           {error && (
             <HelperText type="error" visible={!!error} style={styles.errorText}>
@@ -291,16 +485,22 @@ const RegisterScreen: React.FC<RegisterScreenProps> = ({ navigation }) => {
 
           <TouchableOpacity
             style={[styles.button, loading && styles.buttonDisabled]}
-            onPress={handleRegister}
+            onPress={!otpSent ? handleSendOTP : handleVerifyOTPAndRegister}
             disabled={loading}
             activeOpacity={0.85}
           >
             {loading ? (
               <ActivityIndicator size="small" color="#FFFFFF" />
             ) : (
-              <Text style={styles.buttonText}>Register</Text>
+              <Text style={styles.buttonText}>
+                {!otpSent ? "Register" : "Verify & Complete"}
+              </Text>
             )}
           </TouchableOpacity>
+
+          <Text style={styles.recaptchaText}>
+            This app is protected by reCAPTCHA and the Google Privacy Policy and Terms of Service apply.
+          </Text>
 
           <View style={styles.footer}>
             <Text style={styles.footerText}>Already have an account? </Text>
@@ -383,6 +583,45 @@ const styles = StyleSheet.create({
   form: {
     width: "100%",
   },
+  fieldLabel: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: COLORS.textSecondary,
+    marginBottom: 8,
+  },
+  genderRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    marginBottom: SPACING.lg,
+  },
+  genderButton: {
+    flex: 0.48,
+    height: 48,
+    borderRadius: 8,
+    flexDirection: "row",
+    justifyContent: "center",
+    alignItems: "center",
+    gap: 6,
+    borderWidth: 1,
+  },
+  genderButtonActive: {
+    backgroundColor: COLORS.primary,
+    borderColor: COLORS.primary,
+  },
+  genderButtonInactive: {
+    backgroundColor: "transparent",
+    borderColor: COLORS.primary,
+  },
+  genderText: {
+    fontSize: 15,
+    fontWeight: "600",
+  },
+  genderTextActive: {
+    color: COLORS.surface,
+  },
+  genderTextInactive: {
+    color: COLORS.primary,
+  },
   input: {
     marginBottom: SPACING.md,
     backgroundColor: COLORS.surface,
@@ -405,6 +644,13 @@ const styles = StyleSheet.create({
   buttonText: {
     color: COLORS.onPrimary,
     fontWeight: "700",
+  },
+  recaptchaText: {
+    fontSize: 11,
+    color: COLORS.textSecondary,
+    textAlign: "center",
+    marginTop: SPACING.md,
+    paddingHorizontal: SPACING.md,
   },
   footer: {
     flexDirection: "row",

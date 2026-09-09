@@ -19,6 +19,7 @@ import {
   DriverAvailabilityScreen,
   DriverMyRouteScreen,
   TodayStudentsScreen,
+  DriverQuickRideScreen,
 } from "@screens/Driver";
 import { COLORS } from "@constants/theme";
 
@@ -108,6 +109,7 @@ export const DriverNavigator = () => {
           let iconName: any = "home";
           if (route.name === "HomeTab") iconName = "home-variant";
           else if (route.name === "MyRouteTab") iconName = "map-marker-path";
+          else if (route.name === "QuickRideTab") iconName = "lightning-bolt";
           else if (route.name === "ActiveRideTab") iconName = "play-circle-outline";
           else if (route.name === "StudentsTab") iconName = "account-group";
           else if (route.name === "ProfileTab") iconName = "account-circle-outline";
@@ -124,6 +126,11 @@ export const DriverNavigator = () => {
         name="MyRouteTab"
         component={DriverMyRouteScreen}
         options={{ tabBarLabel: "My Route" }}
+      />
+      <Tab.Screen
+        name="QuickRideTab"
+        component={DriverQuickRideScreen}
+        options={{ tabBarLabel: "Quick Ride" }}
       />
       <Tab.Screen
         name="ActiveRideTab"

@@ -32,21 +32,34 @@ export interface User {
   fcmToken: string | null;
   expoPushToken: string | null;
   createdAt: Timestamp;
-  status: "active" | "pending" | "suspended";
+  status: "active" | "pending" | "suspended" | "approved" | "rejected";
+  rejectionReason?: string;
+
+  // Shared fields (assigned by admin)
+  assignedRouteIds?: string[]; // Multiple routes assigned by admin
 
   // Student-specific fields (assigned by admin)
   routeId?: string;
   pickupStop?: string;
+  routeStops?: Record<string, { pickupStop?: string; dropStop?: string }>;
+  gender?: "male" | "female";
+  university?: string;
 
   // Driver specific extra fields
   vehicleType?: "van" | "bus" | "coaster";
   vehiclePlate?: string;
   vehicleCapacity?: number;
+  
+  // New Onboarding Fields
   cnic?: string;
+  cnicFrontUrl?: string;
+  cnicBackUrl?: string;
+  
   approved?: boolean;
   rating?: number;
   totalRides?: number;
   profileComplete?: boolean;
+  reviewedRides?: string[];
 }
 
 /**
@@ -63,6 +76,12 @@ export interface Route {
   }[];
   assignedDriverId?: string;
   assignedDriverName?: string;
+  /**
+   * Multi-driver support: every driver ever assigned to this route (kept in
+   * sync with `assignedDriverId` by a cloud function so assigning a new
+   * driver never unassigns the previous one).
+   */
+  assignedDriverIds?: string[];
   studentIds: string[];
   departureTime: string;
   returnTime?: string;
@@ -143,13 +162,16 @@ export interface Ride {
   startLocation: Location;
   endLocation: Location;
   stops: RideStop[];
-  departureTime: Timestamp;
+  departureTime?: string;
+  returnTime?: string;
   date?: string; // 'YYYY-MM-DD'
   totalSeats: number;
   availableSeats: number;
   farePerSeat: number;
   passengerIds: string[];
+  studentIds?: string[];
   completedStudentIds?: string[];
+  reachedStops?: string[];
   seatMap: Record<
     number,
     {
@@ -159,6 +181,9 @@ export interface Ride {
     }
   >;
   status: "scheduled" | "active" | "completed" | "cancelled";
+  boardedCount?: number;
+  driverSummaryViewed?: boolean;
+  hiddenForUsers?: string[];
   createdAt: Timestamp;
 }
 
@@ -192,5 +217,45 @@ export interface LiveLocation {
   longitude: number;
   heading: number;
   speed: number;
+  updatedAt: Timestamp;
+}
+
+/**
+ * A single student who joined an early ride request.
+ */
+export interface EarlyRideStudent {
+  studentId: string;
+  name: string;
+  gender: "male" | "female";
+  joinedAt: Timestamp;
+}
+
+/**
+ * The vehicle a driver offers for an early ride.
+ */
+export interface EarlyRideVehicle {
+  name: string;
+  plateNumber: string;
+}
+
+/**
+ * Represents an ad-hoc "early ride sharing" request raised by a student.
+ * Shared with the Admin Dashboard - do not rename this collection/schema.
+ */
+export interface EarlyRideRequest {
+  requestId: string;
+  route: string;
+  routeId?: string;
+  university: string;
+  studentsJoined: EarlyRideStudent[];
+  boysCount: number;
+  girlsCount: number;
+  status: "waiting" | "accepted" | "cancelled" | "expired";
+  assignedDriverIds: string[];
+  acceptedDriverId: string | null;
+  vehicle: EarlyRideVehicle | null;
+  rideId: string | null;
+  rejectedBy?: string[];
+  createdAt: Timestamp;
   updatedAt: Timestamp;
 }

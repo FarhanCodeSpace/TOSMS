@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import {
   View,
   StyleSheet,
@@ -26,26 +26,37 @@ import { StackNavigationProp } from "@react-navigation/stack";
 import { AuthStackParamList } from "@navigation/types";
 import { handleFirebaseError } from "@utils/errorHandler";
 
-type DriverProfileSetupScreenProps = {
-  navigation: StackNavigationProp<
-    AuthStackParamList,
-    "DriverProfileSetup" | any
-  >;
-};
-
-const DriverProfileSetupScreen: React.FC<DriverProfileSetupScreenProps> = ({
-  navigation,
-}) => {
+const DriverProfileSetupScreen: React.FC = () => {
   const { currentUser, updateUser } = useAuth();
   const [profileImage, setProfileImage] = useState<string | null>(null);
-  const [cnic, setCnic] = useState("");
-  const [vehicleType, setVehicleType] = useState("van");
+  const [cnicFront, setCnicFront] = useState<string | null>(null);
+  const [cnicBack, setCnicBack] = useState<string | null>(null);
+  const [vehicleType, setVehicleType] = useState<"van" | "bus" | "coaster">("van");
   const [plateNumber, setPlateNumber] = useState("");
   const [capacity, setCapacity] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const pickImage = async () => {
+  const hasChanges = 
+    profileImage !== (currentUser?.profileImageUrl || null) ||
+    cnicFront !== (currentUser?.cnicFrontUrl || null) ||
+    cnicBack !== (currentUser?.cnicBackUrl || null) ||
+    vehicleType !== (currentUser?.vehicleType || "van") ||
+    plateNumber.trim() !== (currentUser?.vehiclePlate || "") ||
+    capacity.trim() !== String(currentUser?.vehicleCapacity || "");
+
+  useEffect(() => {
+    if (currentUser) {
+      if (currentUser.profileImageUrl) setProfileImage(currentUser.profileImageUrl);
+      if (currentUser.cnicFrontUrl) setCnicFront(currentUser.cnicFrontUrl);
+      if (currentUser.cnicBackUrl) setCnicBack(currentUser.cnicBackUrl);
+      if (currentUser.vehicleType) setVehicleType(currentUser.vehicleType);
+      if (currentUser.vehiclePlate) setPlateNumber(currentUser.vehiclePlate);
+      if (currentUser.vehicleCapacity) setCapacity(String(currentUser.vehicleCapacity));
+    }
+  }, [currentUser]);
+
+  const handleImagePick = async (setImage: (uri: string) => void) => {
     const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (status !== "granted") {
       alert("Sorry, we need camera roll permissions to make this work!");
@@ -60,23 +71,8 @@ const DriverProfileSetupScreen: React.FC<DriverProfileSetupScreenProps> = ({
     });
 
     if (!result.canceled) {
-      setProfileImage(result.assets[0].uri);
+      setImage(result.assets[0].uri);
     }
-  };
-
-  const validateCnic = (text: string) => {
-    const cnicRegex = /^\d{5}-\d{7}-\d{1}$/;
-    return cnicRegex.test(text);
-  };
-
-  const handleCnicChange = (text: string) => {
-    // Basic auto-formatter for CNIC
-    let formatted = text.replace(/[^\d]/g, "");
-    if (formatted.length > 5)
-      formatted = formatted.slice(0, 5) + "-" + formatted.slice(5);
-    if (formatted.length > 13)
-      formatted = formatted.slice(0, 13) + "-" + formatted.slice(13);
-    setCnic(formatted.slice(0, 15));
   };
 
   const handleSubmit = async () => {
@@ -86,8 +82,8 @@ const DriverProfileSetupScreen: React.FC<DriverProfileSetupScreenProps> = ({
       setError("Please select a profile photo");
       return;
     }
-    if (!validateCnic(cnic)) {
-      setError("Invalid CNIC format (XXXXX-XXXXXXX-X)");
+    if (!cnicFront || !cnicBack) {
+      setError("Please upload both front and back images of your CNIC");
       return;
     }
     if (!plateNumber || !capacity) {
@@ -99,18 +95,34 @@ const DriverProfileSetupScreen: React.FC<DriverProfileSetupScreenProps> = ({
     setError(null);
 
     try {
-      let profileImageUrl = null;
-      if (profileImage) {
+      let profileImageUrl: string | null = currentUser?.profileImageUrl || null;
+      let cnicFrontUrl: string | undefined = currentUser?.cnicFrontUrl || undefined;
+      let cnicBackUrl: string | undefined = currentUser?.cnicBackUrl || undefined;
+      
+      if (profileImage && profileImage !== currentUser?.profileImageUrl) {
         const storagePath = `profileImages/${currentUser?.uid}`;
         profileImageUrl = await uploadFileToStorage(profileImage, storagePath);
       }
+      if (cnicFront && cnicFront !== currentUser?.cnicFrontUrl) {
+        const frontPath = `cnicImages/${currentUser?.uid}_front`;
+        cnicFrontUrl = await uploadFileToStorage(cnicFront, frontPath);
+      }
+      if (cnicBack && cnicBack !== currentUser?.cnicBackUrl) {
+        const backPath = `cnicImages/${currentUser?.uid}_back`;
+        cnicBackUrl = await uploadFileToStorage(cnicBack, backPath);
+      }
+      
       const driverData = {
         profileImageUrl,
-        cnic,
+        ...(cnicFrontUrl ? { cnicFrontUrl } : {}),
+        ...(cnicBackUrl ? { cnicBackUrl } : {}),
         vehicleType,
         vehiclePlate: plateNumber,
         vehicleCapacity: parseInt(capacity),
         profileComplete: true,
+        status: "pending" as const,
+        approved: false,
+        rejectionReason: "",
       };
 
       if (currentUser?.uid) {
@@ -118,7 +130,6 @@ const DriverProfileSetupScreen: React.FC<DriverProfileSetupScreenProps> = ({
           merge: true,
         });
         updateUser(driverData);
-        navigation.navigate("DriverPending");
       }
     } catch (err: any) {
       setError(handleFirebaseError(err.code) || "Failed to update profile.");
@@ -142,28 +153,50 @@ const DriverProfileSetupScreen: React.FC<DriverProfileSetupScreenProps> = ({
           Fill in your details to start as a driver
         </Text>
 
-        <TouchableOpacity onPress={pickImage} style={styles.imagePicker}>
-          {profileImage ? (
-            <Image source={{ uri: profileImage }} style={styles.profileImage} />
-          ) : (
-            <View style={styles.imagePlaceholder}>
-              <Text style={styles.imagePlaceholderText}>Add Photo</Text>
-            </View>
-          )}
-        </TouchableOpacity>
+        <View style={styles.imagePickersRow}>
+          <View style={styles.imagePickerContainer}>
+            <Text style={styles.imageLabel}>Profile Photo</Text>
+            <TouchableOpacity onPress={() => handleImagePick(setProfileImage)} style={styles.imagePicker}>
+              {profileImage ? (
+                <Image source={{ uri: profileImage }} style={styles.profileImage} />
+              ) : (
+                <View style={styles.imagePlaceholder}>
+                  <Text style={styles.imagePlaceholderText}>Add Photo</Text>
+                </View>
+              )}
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        <View style={styles.imagePickersRow}>
+          <View style={styles.imagePickerContainer}>
+            <Text style={styles.imageLabel}>CNIC Front</Text>
+            <TouchableOpacity onPress={() => handleImagePick(setCnicFront)} style={styles.imagePickerRectangle}>
+              {cnicFront ? (
+                <Image source={{ uri: cnicFront }} style={styles.profileImage} />
+              ) : (
+                <View style={styles.imagePlaceholder}>
+                  <Text style={styles.imagePlaceholderText}>Add Front</Text>
+                </View>
+              )}
+            </TouchableOpacity>
+          </View>
+
+          <View style={styles.imagePickerContainer}>
+            <Text style={styles.imageLabel}>CNIC Back</Text>
+            <TouchableOpacity onPress={() => handleImagePick(setCnicBack)} style={styles.imagePickerRectangle}>
+              {cnicBack ? (
+                <Image source={{ uri: cnicBack }} style={styles.profileImage} />
+              ) : (
+                <View style={styles.imagePlaceholder}>
+                  <Text style={styles.imagePlaceholderText}>Add Back</Text>
+                </View>
+              )}
+            </TouchableOpacity>
+          </View>
+        </View>
 
         <View style={styles.form}>
-          <TextInput
-            label="CNIC (XXXXX-XXXXXXX-X)"
-            value={cnic}
-            onChangeText={handleCnicChange}
-            mode="outlined"
-            keyboardType="numeric"
-            outlineColor={COLORS.primary}
-            activeOutlineColor={COLORS.primary}
-            style={styles.input}
-            disabled={loading}
-          />
 
           <Text style={styles.label}>Vehicle Type</Text>
           <SegmentedButtons
@@ -208,9 +241,9 @@ const DriverProfileSetupScreen: React.FC<DriverProfileSetupScreenProps> = ({
           )}
 
           <TouchableOpacity
-            style={[styles.button, loading && styles.buttonDisabled]}
+            style={[styles.button, (loading || !hasChanges) && styles.buttonDisabled]}
             onPress={handleSubmit}
-            disabled={loading}
+            disabled={loading || !hasChanges}
             activeOpacity={0.85}
           >
             {loading ? (
@@ -244,14 +277,39 @@ const styles = StyleSheet.create({
     color: COLORS.textSecondary,
     marginBottom: SPACING.xl,
   },
+  imagePickersRow: {
+    flexDirection: "row",
+    justifyContent: "space-around",
+    width: "100%",
+    marginBottom: SPACING.md,
+  },
+  imagePickerContainer: {
+    alignItems: "center",
+  },
+  imageLabel: {
+    fontSize: 14,
+    color: COLORS.textSecondary,
+    marginBottom: SPACING.sm,
+    fontWeight: "bold",
+  },
   imagePicker: {
-    width: 120,
-    height: 120,
-    borderRadius: 60,
+    width: 100,
+    height: 100,
+    borderRadius: 50,
     backgroundColor: COLORS.surface,
     justifyContent: "center",
     alignItems: "center",
-    marginBottom: SPACING.xl,
+    borderWidth: 1,
+    borderColor: COLORS.primary,
+    overflow: "hidden",
+  },
+  imagePickerRectangle: {
+    width: 140,
+    height: 90,
+    borderRadius: 8,
+    backgroundColor: COLORS.surface,
+    justifyContent: "center",
+    alignItems: "center",
     borderWidth: 1,
     borderColor: COLORS.primary,
     overflow: "hidden",
@@ -267,6 +325,7 @@ const styles = StyleSheet.create({
   imagePlaceholderText: {
     color: COLORS.primary,
     fontWeight: "bold",
+    fontSize: 12,
   },
   form: {
     width: "100%",

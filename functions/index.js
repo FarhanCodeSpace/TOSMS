@@ -16,6 +16,7 @@ const COLLECTIONS = {
   ROUTES: "routes",
   AVAILABILITY: "availability",
   FEE_PAYMENTS: "feePayments",
+  EARLY_RIDE_REQUESTS: "earlyRideRequests",
 };
 
 /**
@@ -444,4 +445,110 @@ exports.onRideStarted = functions.firestore
         );
       }
     }
+  });
+
+/**
+ * Function 7 — notifyEarlyRideDrivers:
+ * Sends an Expo push to every driver assigned to a new early ride request.
+ * Fires on create (or when a request transitions into "waiting") but not on
+ * ordinary updates (e.g. extra students joining) to avoid spamming drivers.
+ */
+exports.notifyEarlyRideDrivers = functions.firestore
+  .document("earlyRideRequests/{requestId}")
+  .onWrite(async (change, context) => {
+    const after = change.after.exists ? change.after.data() : null;
+    const before = change.before.exists ? change.before.data() : null;
+    const requestId = context.params.requestId;
+
+    if (!after || after.status !== "waiting") return null;
+    if (before && before.status === "waiting") return null; // already notified
+
+    const driverIds = after.assignedDriverIds || [];
+    if (driverIds.length === 0) return null;
+
+    const tokens = [];
+    for (const driverId of driverIds) {
+      const driverSnap = await admin
+        .firestore()
+        .collection(COLLECTIONS.USERS)
+        .doc(driverId)
+        .get();
+      const token = driverSnap.exists
+        ? driverSnap.data().expoPushToken
+        : null;
+      if (token) tokens.push(token);
+    }
+
+    if (tokens.length > 0) {
+      const studentCount = (after.studentsJoined || []).length;
+      const firstName = (after.studentsJoined || [])[0]?.name || "A student";
+      await sendExpoPush(
+        tokens,
+        "New Early Ride Request",
+        `${firstName} needs a ride on ${after.route} (${studentCount} student${studentCount === 1 ? "" : "s"})`,
+        { type: "early_ride_request", requestId, role: "driver" },
+      );
+    }
+
+    return null;
+  });
+
+/**
+ * Function 8 — expireStaleRequests:
+ * Every 2 minutes, expires early ride requests that have been waiting
+ * longer than 10 minutes with no driver accepting.
+ */
+exports.expireStaleRequests = functions.pubsub
+  .schedule("every 2 minutes")
+  .onRun(async (context) => {
+    const cutoff = admin.firestore.Timestamp.fromMillis(
+      Date.now() - 10 * 60 * 1000,
+    );
+    const stale = await admin
+      .firestore()
+      .collection(COLLECTIONS.EARLY_RIDE_REQUESTS)
+      .where("status", "==", "waiting")
+      .where("createdAt", "<=", cutoff)
+      .get();
+
+    const batch = admin.firestore().batch();
+    stale.forEach((d) =>
+      batch.update(d.ref, {
+        status: "expired",
+        updatedAt: admin.firestore.Timestamp.now(),
+      }),
+    );
+    await batch.commit();
+
+    return null;
+  });
+
+/**
+ * Function 9 â€” maintainRouteDriverList:
+ * Keeps the multi-driver `assignedDriverIds` array on a route in sync with
+ * the single `assignedDriverId` field. The admin dashboard writes the single
+ * field when assigning a driver, which previously REPLACED the old driver and
+ * unassigned them. This trigger instead ACCUMULATES: it adds the current
+ * driver to the array while keeping every previously assigned driver, so
+ * multiple drivers can share one route.
+ *
+ * Fires on every route write but only performs an update when the array is
+ * actually missing a driver, avoiding infinite trigger loops.
+ */
+exports.maintainRouteDriverList = functions.firestore
+  .document("routes/{routeId}")
+  .onWrite(async (change, context) => {
+    const after = change.after.exists ? change.after.data() : null;
+    if (!after) return null;
+
+    const currentList = after.assignedDriverIds || [];
+    const single = after.assignedDriverId;
+
+    if (single && !currentList.includes(single)) {
+      await change.after.ref.update({
+        assignedDriverIds: admin.firestore.FieldValue.arrayUnion(single),
+      });
+    }
+
+    return null;
   });

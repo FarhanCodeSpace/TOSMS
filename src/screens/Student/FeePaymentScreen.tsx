@@ -18,7 +18,7 @@ import { COLORS } from '@constants/theme';
 import { db } from '@config/firebase';
 import { COLLECTIONS } from '@config/firebaseCollections';
 import { COMPANY_INFO } from '@constants/companyInfo';
-import { collection, query, where, doc, setDoc, Timestamp, getDoc, onSnapshot, limit } from 'firebase/firestore';
+import { collection, query, where, doc, setDoc, Timestamp, getDoc, getDocs, onSnapshot, limit } from 'firebase/firestore';
 import { getAuth } from "firebase/auth";
 import { format } from 'date-fns';
 import { StackNavigationProp } from '@react-navigation/stack';
@@ -81,12 +81,17 @@ const FeePaymentScreen: React.FC<FeePaymentScreenProps> = ({ navigation }) => {
         if (error.code === 'permission-denied') return;
       });
 
-      if (currentUser.routeId) {
-        const routeDoc = await getDoc(doc(db, COLLECTIONS.ROUTES, currentUser.routeId));
-        if (routeDoc.exists()) {
-          setFeeAmount(routeDoc.data().feeAmount || 0);
-          setRouteName(routeDoc.data().routeName || '');
-        }
+      const routeQuery = query(
+        collection(db, COLLECTIONS.ROUTES),
+        where('studentIds', 'array-contains', currentUser.uid),
+        limit(1)
+      );
+      const routeSnap = await getDocs(routeQuery);
+      
+      if (!routeSnap.empty) {
+        const routeDoc = routeSnap.docs[0];
+        setFeeAmount(routeDoc.data().feeAmount || 0);
+        setRouteName(routeDoc.data().routeName || '');
       }
 
       return () => unsubscribeFee();

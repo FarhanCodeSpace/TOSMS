@@ -16,9 +16,15 @@ import {
   getDoc,
   collection,
   addDoc,
+  updateDoc,
   serverTimestamp,
+  arrayUnion,
+  query,
+  where,
+  getDocs,
 } from "firebase/firestore";
 import { useAuth } from "@hooks/useAuth";
+import { useStudentReviews } from "@hooks/useStudentReviews";
 import { COLORS, SPACING, FONTS } from "@constants/theme";
 import { StackScreenProps } from "@react-navigation/stack";
 import { StudentHomeStackParamList } from "@navigation/types";
@@ -34,11 +40,15 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
 }) => {
   const { rideId, driverId, driverName: initialDriverName } = route.params;
   const { currentUser } = useAuth();
+  const { hasReviewedRide, isLoadingReviews } = useStudentReviews(currentUser?.uid);
 
   const [driverData, setDriverData] = useState<User | null>(null);
   const [rating, setRating] = useState(0);
   const [comment, setComment] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [justSubmitted, setJustSubmitted] = useState(false);
+
+  const alreadyReviewed = hasReviewedRide(rideId);
 
   const displayName = driverData?.fullName || initialDriverName || "Driver";
   const initials = displayName
@@ -66,15 +76,29 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
   }, [driverId]);
 
   const handleSubmit = async () => {
-    if (rating === 0 || !driverId || !rideId || isSubmitting) {
+    if (rating === 0 || !driverId || !rideId || isSubmitting || alreadyReviewed || !currentUser?.uid) {
       return;
     }
 
     setIsSubmitting(true);
     try {
+      // Double check in Firestore before submission
+      const checkQuery = query(
+        collection(db, COLLECTIONS.REVIEWS),
+        where("studentId", "==", currentUser.uid),
+        where("rideId", "==", rideId)
+      );
+      const checkSnap = await getDocs(checkQuery);
+      if (!checkSnap.empty) {
+        Alert.alert("Already Reviewed", "You have already reviewed this ride.");
+        setIsSubmitting(false);
+        handleSkip();
+        return;
+      }
+
       const newReview = {
-        studentId: currentUser?.uid || "anonymous",
-        studentName: currentUser?.fullName || "Anonymous Student",
+        studentId: currentUser.uid,
+        studentName: currentUser?.fullName || "Student",
         driverId,
         rideId,
         rating,
@@ -84,7 +108,18 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
 
       await addDoc(collection(db, COLLECTIONS.REVIEWS), newReview);
 
-      // Reset loading state before showing success popup
+      try {
+        if (currentUser?.uid) {
+          await updateDoc(doc(db, COLLECTIONS.USERS, currentUser.uid), {
+            reviewedRides: arrayUnion(rideId)
+          });
+        }
+      } catch (err) {
+        console.error("Failed to update user reviewedRides", err);
+      }
+
+      // Reset loading state and set success before showing popup
+      setJustSubmitted(true);
       setIsSubmitting(false);
 
       Alert.alert(
@@ -97,7 +132,15 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
               navigation.dispatch(
                 CommonActions.reset({
                   index: 0,
-                  routes: [{ name: "StudentHome" }],
+                  routes: [
+                    {
+                      name: "HomeTab",
+                      state: {
+                        index: 0,
+                        routes: [{ name: "StudentHome" }],
+                      },
+                    },
+                  ],
                 }),
               );
             },
@@ -115,7 +158,15 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
     navigation.dispatch(
       CommonActions.reset({
         index: 0,
-        routes: [{ name: "StudentHome" }],
+        routes: [
+          {
+            name: "HomeTab",
+            state: {
+              index: 0,
+              routes: [{ name: "StudentHome" }],
+            },
+          },
+        ],
       }),
     );
   };
@@ -140,7 +191,7 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
       <ScrollView contentContainerStyle={styles.scrollContent}>
         <View style={styles.driverCard}>
           <AvatarComponent
-            imageUrl={driverData?.profileImageUrl}
+            imageUrl={driverData?.profileImageUrl || undefined}
             name={displayName}
             size={64}
           />
@@ -172,19 +223,27 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
 
         <Button
           mode="contained"
-          onPress={isSubmitting ? undefined : handleSubmit}
-          disabled={!isSubmitting && rating === 0}
+          onPress={isSubmitting || alreadyReviewed || justSubmitted ? undefined : handleSubmit}
+          disabled={alreadyReviewed || justSubmitted || (!isSubmitting && rating === 0)}
           style={[
             styles.submitBtn,
-            rating === 0 && !isSubmitting && { backgroundColor: "#D1D5DB" },
+            (rating === 0 || alreadyReviewed || justSubmitted) && !isSubmitting && { backgroundColor: "#D1D5DB" },
             isSubmitting && { backgroundColor: COLORS.primary },
           ]}
           contentStyle={{ paddingVertical: 14 }}
           buttonColor={COLORS.primary}
         >
-          {isSubmitting ? (
+          {justSubmitted ? (
+            <Text style={{ color: "white", fontWeight: "700", fontSize: 16 }}>
+              Submitted
+            </Text>
+          ) : isSubmitting ? (
             <Text style={{ color: "white", fontWeight: "700", fontSize: 16 }}>
               Submitting...
+            </Text>
+          ) : alreadyReviewed ? (
+            <Text style={{ color: "white", fontWeight: "700", fontSize: 16 }}>
+              Already Reviewed
             </Text>
           ) : (
             <Text style={{ color: "white", fontWeight: "700", fontSize: 16 }}>

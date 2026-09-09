@@ -1,4 +1,4 @@
-import React, { useEffect } from "react";
+import React, { useEffect, useState } from "react";
 import { View, StyleSheet, StatusBar } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Text, Button } from "react-native-paper";
@@ -10,8 +10,10 @@ import { COLORS, SPACING } from "@constants/theme";
 import { User } from "@types";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 
-const DriverPendingScreen: React.FC = () => {
+const PendingApprovalScreen: React.FC = () => {
   const { currentUser, updateUser, logout } = useAuth();
+  const [isRejected, setIsRejected] = useState(false);
+  const [rejectionReason, setRejectionReason] = useState("");
 
   useEffect(() => {
     if (!currentUser?.uid) {
@@ -26,12 +28,23 @@ const DriverPendingScreen: React.FC = () => {
         }
 
         const userData = userDoc.data() as User;
-        if (userData.approved) {
+        
+        if (userData.status === "rejected") {
+          setIsRejected(true);
+          setRejectionReason(userData.rejectionReason || "No specific reason provided.");
+          updateUser({
+            status: "rejected",
+            rejectionReason: userData.rejectionReason,
+          });
+        } else if (userData.approved || userData.status === "approved" || userData.status === "active") {
+          setIsRejected(false);
           updateUser({
             approved: true,
             status: userData.status,
             profileComplete: userData.profileComplete,
           });
+        } else {
+          setIsRejected(false);
         }
       },
       () => {
@@ -40,7 +53,64 @@ const DriverPendingScreen: React.FC = () => {
     );
 
     return () => unsubscribe();
-  }, [currentUser, updateUser]);
+  }, [currentUser?.uid, updateUser]);
+
+  const handleEditProfile = () => {
+    updateUser({ profileComplete: false });
+  };
+
+  if (isRejected) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <StatusBar barStyle="dark-content" />
+        <View style={styles.content}>
+          <View style={styles.iconContainer}>
+            <MaterialCommunityIcons
+              name="account-cancel-outline"
+              size={80}
+              color={COLORS.error}
+            />
+            <View style={[styles.pulseRing, { borderColor: COLORS.error }]} />
+          </View>
+
+          <Text style={styles.title}>Registration Rejected</Text>
+          <Text style={styles.subtitle}>
+            Unfortunately, your registration could not be approved at this time.
+          </Text>
+
+          <View style={styles.infoBox}>
+            <MaterialCommunityIcons
+              name="alert-circle-outline"
+              size={20}
+              color={COLORS.error}
+            />
+            <Text style={[styles.infoText, { color: COLORS.error, flex: 1 }]}>
+              {rejectionReason}
+            </Text>
+          </View>
+
+          <View style={styles.buttonContainer}>
+            <Button
+              mode="contained"
+              onPress={handleEditProfile}
+              style={[styles.primaryButton, { backgroundColor: COLORS.primary }]}
+              textColor={COLORS.surface}
+            >
+              Edit Profile Details
+            </Button>
+            <Button
+              mode="text"
+              onPress={logout}
+              style={styles.secondaryButton}
+              textColor={COLORS.textSecondary}
+            >
+              Logout & Exit
+            </Button>
+          </View>
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView style={styles.container}>
@@ -146,9 +216,12 @@ const styles = StyleSheet.create({
     width: "100%",
     gap: 12,
   },
+  primaryButton: {
+    marginTop: 8,
+  },
   secondaryButton: {
     marginTop: 8,
   },
 });
 
-export default DriverPendingScreen;
+export default PendingApprovalScreen;

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   StyleSheet,
@@ -27,8 +27,18 @@ type PaymentHistoryScreenProps = {
 
 const PaymentHistoryScreen: React.FC<PaymentHistoryScreenProps> = ({ navigation }) => {
   const { currentUser } = useAuth();
-  const [payments, setPayments] = useState<any[]>([]);
+  const [regularPayments, setRegularPayments] = useState<any[]>([]);
+  const [exemptions, setExemptions] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const previousExemptionsCountRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    // If the component is loaded and we have fewer exemptions than before, it means an exemption was revoked
+    if (previousExemptionsCountRef.current !== null && exemptions.length < previousExemptionsCountRef.current) {
+      navigation.navigate('StudentHome' as never);
+    }
+    previousExemptionsCountRef.current = exemptions.length;
+  }, [exemptions, navigation]);
   
   const [selectedPayment, setSelectedPayment] = useState<any>(null);
   const [modalVisible, setModalVisible] = useState(false);
@@ -43,26 +53,67 @@ const PaymentHistoryScreen: React.FC<PaymentHistoryScreenProps> = ({ navigation 
     );
 
     const auth = getAuth();
-    const unsubscribe = onSnapshot(paymentsQuery, (snapshot) => {
+    const unsubscribePayments = onSnapshot(paymentsQuery, (snapshot) => {
       if (!auth.currentUser) return;
       const p = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-      setPayments(p);
+      setRegularPayments(p);
       setLoading(false);
     }, (error: any) => {
       if (error.code === 'permission-denied') return;
       setLoading(false);
     });
 
-    return () => unsubscribe();
+    const exemptionsQuery = query(
+      collection(db, COLLECTIONS.EXEMPTIONS),
+      where('studentId', '==', currentUser.uid)
+    );
+
+    const unsubscribeExemptions = onSnapshot(exemptionsQuery, (snapshot) => {
+      if (!auth.currentUser) return;
+      const e = snapshot.docs.map(doc => {
+        const data = doc.data();
+        return {
+          id: doc.id,
+          ...data,
+          feeExempt: true,
+          paymentStatus: 'exempt',
+          amount: data.amount || 5000,
+          submittedAt: data.exemptedAt || data.createdAt,
+        };
+      });
+      setExemptions(e);
+    }, (error: any) => {
+      if (error.code === 'permission-denied') return;
+    });
+
+    return () => {
+      unsubscribePayments();
+      unsubscribeExemptions();
+    };
   }, [currentUser?.uid]);
 
-  const verifiedPaymentsCount = payments.filter(p => p.paymentStatus === 'verified').length;
+  const exemptedMonths = new Set(exemptions.map(e => e.month).filter(Boolean));
+
+  const filteredRegularPayments = regularPayments.filter(p => {
+    if (exemptedMonths.has(p.month) && (p.paymentStatus === 'pending' || p.paymentStatus === 'due' || p.paymentStatus === 'unpaid' || p.paymentStatus === 'submitted')) {
+      return false;
+    }
+    return true;
+  });
+
+  const payments = [...filteredRegularPayments, ...exemptions].sort((a, b) => {
+    const timeA = a.submittedAt?.toMillis?.() || 0;
+    const timeB = b.submittedAt?.toMillis?.() || 0;
+    return timeB - timeA;
+  });
+
+  const verifiedPaymentsCount = payments.filter(p => p.paymentStatus === 'verified' && !p.feeExempt).length;
   const totalPaid = payments
-    .filter(p => p.paymentStatus === 'verified')
+    .filter(p => p.paymentStatus === 'verified' && !p.feeExempt)
     .reduce((sum, p) => sum + (p.amount || 0), 0);
 
   const openDetails = (payment: any) => {
-    if (payment.paymentStatus === 'verified') {
+    if (payment.paymentStatus === 'verified' || payment.feeExempt || payment.paymentStatus === 'exempt') {
       setSelectedPayment(payment);
       setModalVisible(true);
     }
@@ -117,12 +168,13 @@ const PaymentHistoryScreen: React.FC<PaymentHistoryScreenProps> = ({ navigation 
           />
         ) : (
           payments.map(payment => {
+            const isExempt = payment.feeExempt === true || payment.paymentStatus === 'exempt';
             const method = String(payment.paymentMethod || '');
             const isBank = method === 'bank_challan' || method === 'bank';
             const isPaddle = method === 'paddle';
-            const iconName = isBank ? 'bank' : isPaddle ? 'credit-card' : 'cellphone';
-            const iconColor = isBank ? '#3B82F6' : isPaddle ? '#059669' : '#8B5CF6';
-            const methodName = formatPaymentMethod(method);
+            const iconName = isExempt ? 'check-decagram' : isBank ? 'bank' : isPaddle ? 'credit-card' : 'cellphone';
+            const iconColor = isExempt ? '#6366F1' : isBank ? '#3B82F6' : isPaddle ? '#059669' : '#8B5CF6';
+            const methodName = isExempt ? 'Exempted by Admin' : formatPaymentMethod(method);
             const monthDisplay = formatMonth(payment.month);
 
             return (
@@ -130,7 +182,7 @@ const PaymentHistoryScreen: React.FC<PaymentHistoryScreenProps> = ({ navigation 
                 key={payment.id}
                 style={styles.paymentCard}
                 onPress={() => openDetails(payment)}
-                activeOpacity={payment.paymentStatus === 'verified' ? 0.7 : 1}
+                activeOpacity={payment.paymentStatus === 'verified' || isExempt ? 0.7 : 1}
               >
                 <View style={styles.paymentLeft}>
                   <View style={[styles.iconCircle, { backgroundColor: iconColor + '20' }]}>
@@ -143,7 +195,13 @@ const PaymentHistoryScreen: React.FC<PaymentHistoryScreenProps> = ({ navigation 
                 </View>
                 <View style={styles.paymentRight}>
                   <Text style={styles.amountText}>{formatPKR(payment.amount)}</Text>
-                  <StatusBadge status={payment.paymentStatus === 'verified' ? 'verified' : payment.paymentStatus === 'submitted' ? 'submitted' : 'pending'} size="sm" />
+                  {isExempt ? (
+                    <View style={[styles.statusBadge, { backgroundColor: '#EEF2FF' }]}>
+                      <Text style={[styles.statusText, { color: '#6366F1' }]}>Exempt</Text>
+                    </View>
+                  ) : (
+                    <StatusBadge status={payment.paymentStatus === 'verified' ? 'verified' : payment.paymentStatus === 'submitted' ? 'submitted' : 'pending'} size="sm" />
+                  )}
                 </View>
               </TouchableOpacity>
             );
@@ -177,32 +235,36 @@ const PaymentHistoryScreen: React.FC<PaymentHistoryScreenProps> = ({ navigation 
                   <View style={styles.detailRow}>
                     <Text style={styles.detailLabel}>Method</Text>
                     <Text style={styles.detailValue}>
-                      {formatPaymentMethod(String(selectedPayment.paymentMethod || ''))}
+                      {selectedPayment.feeExempt || selectedPayment.paymentStatus === 'exempt' ? 'Exempted by Admin' : formatPaymentMethod(String(selectedPayment.paymentMethod || ''))}
                     </Text>
                   </View>
                   <View style={styles.detailRow}>
                     <Text style={styles.detailLabel}>Amount</Text>
                     <Text style={styles.detailValue}>{formatPKR(selectedPayment.amount)}</Text>
                   </View>
+                  {!(selectedPayment.feeExempt || selectedPayment.paymentStatus === 'exempt') && (
+                    <View style={styles.detailRow}>
+                      <Text style={styles.detailLabel}>
+                        {(() => {
+                          const method = String(selectedPayment.paymentMethod || '');
+                          if (method === 'bank_challan' || method === 'bank') return 'Challan No';
+                          if (method === 'paddle') return 'Paddle Transaction';
+                          return 'Transaction ID';
+                        })()}
+                      </Text>
+                      <Text style={styles.detailValue}>
+                        {selectedPayment.paymentMethod === 'bank_challan' || selectedPayment.paymentMethod === 'bank'
+                          ? selectedPayment.challanNumber
+                          : selectedPayment.paddleTransactionId || selectedPayment.transactionId}
+                      </Text>
+                    </View>
+                  )}
                   <View style={styles.detailRow}>
-                    <Text style={styles.detailLabel}>
-                      {(() => {
-                        const method = String(selectedPayment.paymentMethod || '');
-                        if (method === 'bank_challan' || method === 'bank') return 'Challan No';
-                        if (method === 'paddle') return 'Paddle Transaction';
-                        return 'Transaction ID';
-                      })()}
-                    </Text>
+                    <Text style={styles.detailLabel}>{selectedPayment.feeExempt || selectedPayment.paymentStatus === 'exempt' ? 'Exempted On' : 'Verified On'}</Text>
                     <Text style={styles.detailValue}>
-                      {selectedPayment.paymentMethod === 'bank_challan' || selectedPayment.paymentMethod === 'bank'
-                        ? selectedPayment.challanNumber
-                        : selectedPayment.paddleTransactionId || selectedPayment.transactionId}
-                    </Text>
-                  </View>
-                  <View style={styles.detailRow}>
-                    <Text style={styles.detailLabel}>Verified On</Text>
-                    <Text style={styles.detailValue}>
-                      {selectedPayment.verifiedAt ? formatDate(selectedPayment.verifiedAt) : 'Pending'}
+                      {selectedPayment.feeExempt || selectedPayment.paymentStatus === 'exempt'
+                        ? (selectedPayment.exemptedAt ? formatDate(selectedPayment.exemptedAt) : (selectedPayment.submittedAt ? formatDate(selectedPayment.submittedAt) : '-'))
+                        : (selectedPayment.verifiedAt ? formatDate(selectedPayment.verifiedAt) : 'Pending')}
                     </Text>
                   </View>
                   

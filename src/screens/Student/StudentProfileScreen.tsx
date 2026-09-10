@@ -17,7 +17,8 @@ import { COLORS, SPACING, FONTS } from "@constants/theme";
 import { formatDistanceToNow, format } from "date-fns";
 import { StackScreenProps } from "@react-navigation/stack";
 import { StudentProfileStackParamList } from "@navigation/types";
-import { formatPKR } from "@utils/formatters";
+import { formatPKR, formatPhoneNumber } from "@utils/formatters";
+import { getPakistanTodayString } from "@utils/dateHelpers";
 
 const getInitials = (name: string): string => {
   const parts = name.trim().split(" ");
@@ -37,23 +38,23 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
   const { currentUser, logout } = useAuth();
   const [totalRides, setTotalRides] = useState(0);
   const [monthlyFee, setMonthlyFee] = useState(0);
-  const [paymentStatus, setPaymentStatus] = useState<"Paid" | "Unpaid">("Unpaid");
+  const [paymentStatus, setPaymentStatus] = useState("Loading...");
+  const [feeDocExempt, setFeeDocExempt] = useState(false);
+  const [collDocExempt, setCollDocExempt] = useState(false);
+  const [feeStatusFromDoc, setFeeStatusFromDoc] = useState("Loading...");
+  const [cancelledToday, setCancelledToday] = useState(0);
+
+  useEffect(() => {
+    if (feeDocExempt || collDocExempt) {
+      setPaymentStatus("Exempt");
+    } else {
+      setPaymentStatus(feeStatusFromDoc);
+    }
+  }, [feeDocExempt, collDocExempt, feeStatusFromDoc]);
 
   useEffect(() => {
     if (!currentUser?.uid) return;
 
-    const todayStart = new Date();
-    todayStart.setHours(0, 0, 0, 0);
-
-    const todayEnd = new Date();
-    todayEnd.setHours(23, 59, 59, 999);
-
-    const isToday = (timestamp: any) => {
-      if (!timestamp) return false;
-      const date = timestamp.toDate ? timestamp.toDate() : new Date(timestamp);
-      if (isNaN(date.getTime())) return false;
-      return date >= todayStart && date <= todayEnd;
-    };
 
     // Query for Early Rides (which use passengerIds)
     const earlyRidesQuery = query(
@@ -69,10 +70,7 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
     const unsubEarlyRides = onSnapshot(
       earlyRidesQuery,
       (snap) => {
-        const todayEarlyRides = snap.docs.filter((d) =>
-          isToday(d.data().createdAt || d.data().date)
-        );
-        earlyRidesCount = todayEarlyRides.length;
+        earlyRidesCount = snap.docs.length;
         setTotalRides(standardRidesCount + earlyRidesCount);
       },
       (error) => {
@@ -92,18 +90,66 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
         const completedBookings = snap.docs.filter(
           (d) => d.data().status === "completed" || d.data().status === "boarded"
         );
-        
-        const todayStandardRides = completedBookings.filter((d) => 
-          isToday(d.data().bookedAt || d.data().createdAt)
-        );
 
-        standardRidesCount = todayStandardRides.length;
+        standardRidesCount = completedBookings.length;
         setTotalRides(standardRidesCount + earlyRidesCount);
       },
       (error) => {
         console.error("Error fetching bookings:", error);
       }
     );
+
+    // Query for Cancelled Rides Today
+    const todayStr = getPakistanTodayString();
+    const routeQuery = query(
+      collection(db, COLLECTIONS.ROUTES),
+      where("studentIds", "array-contains", currentUser.uid)
+    );
+    let unsubRidesList: (() => void)[] = [];
+    const unsubRoutes = onSnapshot(routeQuery, (routeSnap) => {
+      const routeIds = routeSnap.docs.map(d => d.id);
+      
+      unsubRidesList.forEach(unsub => unsub());
+      unsubRidesList = [];
+      let cancelledCountMap = new Map<string, boolean>();
+
+      const chunkArray = (arr: any[], size: number) => {
+        const result = [];
+        for (let i = 0; i < arr.length; i += size) {
+          result.push(arr.slice(i, i + size));
+        }
+        return result;
+      };
+
+      if (routeIds.length > 0) {
+        const chunks = chunkArray(routeIds, 10);
+        chunks.forEach(chunk => {
+          const normalQuery = query(
+            collection(db, COLLECTIONS.RIDES),
+            where("routeId", "in", chunk),
+            where("status", "==", "cancelled"),
+            where("date", "==", todayStr)
+          );
+          const unsubNormal = onSnapshot(normalQuery, (snap) => {
+            snap.docs.forEach(d => cancelledCountMap.set(d.id, true));
+            setCancelledToday(cancelledCountMap.size);
+          });
+          unsubRidesList.push(unsubNormal);
+        });
+      }
+
+      const earlyQuery = query(
+        collection(db, COLLECTIONS.RIDES),
+        where("passengerIds", "array-contains", currentUser.uid),
+        where("status", "==", "cancelled"),
+        where("date", "==", todayStr)
+      );
+      const unsubEarly = onSnapshot(earlyQuery, (snap) => {
+        snap.docs.forEach(d => cancelledCountMap.set(d.id, true));
+        setCancelledToday(cancelledCountMap.size);
+      });
+      unsubRidesList.push(unsubEarly);
+    });
 
     // Fetch global fee
     const fetchGlobalFee = async () => {
@@ -123,27 +169,49 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
     const feeQuery = query(
       collection(db, COLLECTIONS.FEE_PAYMENTS),
       where('studentId', '==', currentUser.uid),
-      where('month', '==', currentMonth),
-      limit(1)
+      where('month', '==', currentMonth)
     );
 
     const unsubFee = onSnapshot(feeQuery, (snapshot) => {
       if (!snapshot.empty) {
-        const status = snapshot.docs[0].data().paymentStatus;
-        if (status === 'verified') {
-          setPaymentStatus("Paid");
+        const docs = snapshot.docs.map(d => d.data());
+        const exemptDoc = docs.find(d => d.feeExempt === true || d.paymentStatus === 'exempt');
+        const paymentData = exemptDoc || docs[0];
+        
+        setFeeDocExempt(!!exemptDoc);
+        if (paymentData.paymentStatus === 'verified') {
+          setFeeStatusFromDoc("Paid");
         } else {
-          setPaymentStatus("Unpaid");
+          setFeeStatusFromDoc("Unpaid");
         }
       } else {
-        setPaymentStatus("Unpaid");
+        setFeeDocExempt(false);
+        setFeeStatusFromDoc("Unpaid");
       }
+    });
+
+    const exemptionsQuery = query(
+      collection(db, COLLECTIONS.EXEMPTIONS),
+      where('studentId', '==', currentUser.uid)
+    );
+
+    const unsubExemption = onSnapshot(exemptionsQuery, (snapshot) => {
+      const docs = snapshot.docs.map(d => d.data());
+      const isExemptMatch = docs.some(docData => {
+        const isUserMatch = docData.studentId === currentUser.uid || docData.userId === currentUser.uid;
+        const isMonthMatch = docData.month === currentMonth || !docData.month;
+        return isUserMatch && isMonthMatch;
+      });
+      setCollDocExempt(isExemptMatch);
     });
 
     return () => {
       unsubEarlyRides();
       unsubBookings();
       unsubFee();
+      unsubExemption();
+      unsubRoutes();
+      unsubRidesList.forEach(unsub => unsub());
     };
   }, [currentUser?.uid]);
 
@@ -182,15 +250,16 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
         )}
         <Text style={styles.fullName}>{currentUser?.fullName}</Text>
         <Text style={styles.email}>{currentUser?.email}</Text>
-        <Text style={styles.phone}>{currentUser?.phone}</Text>
+        <Text style={styles.phone}>{formatPhoneNumber(currentUser?.phone)}</Text>
         <Text style={styles.memberSince}>Member since {memberSince}</Text>
       </View>
 
       {/* Stats Row */}
-      <View style={styles.statsRow}>
+      <View style={[styles.statsRow, { marginTop: -20 }]}>
         <View style={styles.statBox}>
+          <Icon name="check-circle" size={24} color="#16A34A" style={{ marginBottom: 4 }} />
           <Text style={styles.statValue}>{totalRides}</Text>
-          <Text style={styles.statLabel}>Total Rides</Text>
+          <Text style={styles.statLabel}>Rides Done</Text>
         </View>
         <View
           style={[
@@ -198,10 +267,31 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
             { borderLeftWidth: 1, borderLeftColor: "#E0E0E0" },
           ]}
         >
-          <Text style={styles.statValue}>{formatPKR(monthlyFee)}</Text>
-          <View style={[styles.statusBadge, paymentStatus === "Paid" ? styles.bgSuccess : styles.bgError]}>
-            <Text style={[styles.statusBadgeText, paymentStatus === "Paid" ? styles.textSuccess : styles.textError]}>{paymentStatus}</Text>
-          </View>
+          <Icon name="cancel" size={24} color="#DC2626" style={{ marginBottom: 4 }} />
+          <Text style={[styles.statValue, { color: "#DC2626" }]}>{cancelledToday}</Text>
+          <Text style={styles.statLabel}>Rides Cancelled</Text>
+        </View>
+        <View
+          style={[
+            styles.statBox,
+            { borderLeftWidth: 1, borderLeftColor: "#E0E0E0" },
+          ]}
+        >
+          <Icon 
+            name={paymentStatus === "Paid" ? "check-circle" : paymentStatus === "Exempt" ? "shield" : "close-circle"} 
+            size={24} 
+            color={paymentStatus === "Paid" ? "#16A34A" : paymentStatus === "Exempt" ? "#6366F1" : "#DC2626"}
+            style={{ marginBottom: 4 }}
+          />
+          <Text style={[
+            styles.statValue,
+            { color: paymentStatus === "Paid" ? "#16A34A" : paymentStatus === "Exempt" ? "#6366F1" : "#DC2626" }
+          ]}>
+            {formatPKR(monthlyFee)}
+          </Text>
+          <Text style={styles.statLabel}>
+            Fee ({paymentStatus})
+          </Text>
         </View>
       </View>
 
@@ -227,14 +317,15 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
           mode="contained"
           buttonColor={COLORS.primary}
           style={styles.actionBtn}
+          icon="account-edit"
           onPress={() => navigation.navigate("EditProfile")}
         >
           Edit Profile
         </Button>
         <Button
-          mode="outlined"
-          textColor={COLORS.error}
-          style={[styles.actionBtn, { borderColor: COLORS.error }]}
+          mode="contained"
+          buttonColor={COLORS.error}
+          style={styles.actionBtn}
           onPress={handleLogout}
         >
           Logout
@@ -296,14 +387,19 @@ const styles = StyleSheet.create({
   },
   statsRow: {
     flexDirection: "row",
-    backgroundColor: COLORS.surface,
-    marginHorizontal: SPACING.md,
-    marginTop: SPACING.md,
-    borderRadius: 12,
-    elevation: 2,
-    overflow: "hidden",
+    backgroundColor: "white",
+    marginHorizontal: 16,
+    borderRadius: 16,
+    paddingVertical: 16,
+    elevation: 4,
+    shadowColor: "#000",
+    shadowOpacity: 0.08,
+    shadowOffset: { width: 0, height: 2 },
+    shadowRadius: 8,
+    justifyContent: "space-between",
+    alignItems: "center",
   },
-  statBox: { flex: 1, padding: SPACING.md, alignItems: "center" },
+  statBox: { flex: 1, alignItems: "center" },
   statValue: { fontSize: FONTS.xxl, fontWeight: "bold", color: COLORS.primary },
   statLabel: { color: COLORS.textSecondary, fontSize: FONTS.sm, marginTop: 4 },
   statusBadge: {
@@ -321,6 +417,8 @@ const styles = StyleSheet.create({
   textSuccess: { color: "#16A34A" },
   bgError: { backgroundColor: "#FFF5F5" },
   textError: { color: "#DC2626" },
+  bgExempt: { backgroundColor: "#EEF2FF" },
+  textExempt: { color: "#6366F1" },
   menuSection: {
     marginTop: SPACING.lg,
     marginHorizontal: SPACING.md,

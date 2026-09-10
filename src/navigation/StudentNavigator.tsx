@@ -26,6 +26,7 @@ import {
   PaymentHistoryScreen,
   EarlyRideWaitingScreen,
   QuickRideScreen,
+  ActiveScreen,
 } from "@screens/Student/StudentScreens";
 import { COLORS } from "@constants/theme";
 
@@ -66,12 +67,33 @@ const HomeStackNavigator = () => (
     <HomeStack.Screen
       name="Availability"
       component={AvailabilityScreen}
-      options={{ title: "Availability" }}
+      options={{ 
+        title: "Availability",
+        headerStyle: { 
+          backgroundColor: '#1e3a5f',
+          elevation: 0,
+          shadowOpacity: 0,
+          borderBottomWidth: 0,
+        },
+        headerTintColor: '#ffffff',
+        headerTitleAlign: 'center',
+      }}
     />
     <HomeStack.Screen
       name="StudentAvailability"
       component={StudentAvailabilityScreen}
-      options={{ headerShown: false }}
+      options={{
+        headerShown: true,
+        title: 'Availability',
+        headerStyle: { 
+          backgroundColor: '#1e3a5f',
+          elevation: 0,
+          shadowOpacity: 0,
+          borderBottomWidth: 0,
+        },
+        headerTintColor: '#ffffff',
+        headerTitleAlign: 'center',
+      }}
     />
     <HomeStack.Screen
       name="TrackRide"
@@ -131,7 +153,13 @@ const ProfileStackNavigator = () => (
     <ProfileStack.Screen
       name="EditProfile"
       component={EditProfileScreen}
-      options={{ title: "Edit Profile" }}
+      options={{
+        headerShown: true,
+        title: 'Edit Profile',
+        headerStyle: { backgroundColor: COLORS.primary },
+        headerTintColor: '#ffffff',
+        headerTitleAlign: 'center',
+      }}
     />
     <ProfileStack.Screen
       name="PaymentHistory"
@@ -191,6 +219,7 @@ export const StudentNavigator = () => {
           if (route.name === "HomeTab") iconName = "home-variant";
           else if (route.name === "MyRouteTab") iconName = "map-marker-path";
           else if (route.name === "QuickRideTab") iconName = "lightning-bolt";
+          else if (route.name === "ActiveTab") iconName = "play-circle";
           else if (route.name === "MyRidesTab") iconName = "history";
           else if (route.name === "ProfileTab") iconName = "account-circle-outline";
           return <Icon name={iconName} size={size} color={color} />;
@@ -211,6 +240,11 @@ export const StudentNavigator = () => {
         name="QuickRideTab"
         component={QuickRideStackNavigator}
         options={{ tabBarLabel: "Quick Ride" }}
+      />
+      <Tab.Screen
+        name="ActiveTab"
+        component={ActiveScreen}
+        options={{ tabBarLabel: "Active" }}
       />
       <Tab.Screen
         name="MyRidesTab"

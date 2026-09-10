@@ -189,3 +189,29 @@ export function formatPaymentMethod(method: string): string {
   };
   return map[method] || method;
 }
+
+/**
+ * Formats a phone number dynamically for UI display and input.
+ */
+export const formatPhoneNumber = (value: string | undefined | null): string => {
+  if (!value) return '';
+  // Remove all non-digits except a leading '+'
+  let cleaned = value.replace(/(?!^\+)[^\d]/g, '');
+
+  if (cleaned.startsWith('+92')) {
+    cleaned = cleaned.slice(0, 13); // Max length for +92 format
+    if (cleaned.length > 6) {
+      return `${cleaned.slice(0, 3)} ${cleaned.slice(3, 6)} ${cleaned.slice(6)}`;
+    } else if (cleaned.length > 3) {
+      return `${cleaned.slice(0, 3)} ${cleaned.slice(3)}`;
+    }
+    return cleaned;
+  } else if (cleaned.startsWith('03')) {
+    cleaned = cleaned.slice(0, 11); // Max length for 03 format
+    if (cleaned.length > 4) {
+      return `${cleaned.slice(0, 4)} ${cleaned.slice(4)}`;
+    }
+    return cleaned;
+  }
+  return cleaned; // Fallback for other formats
+};

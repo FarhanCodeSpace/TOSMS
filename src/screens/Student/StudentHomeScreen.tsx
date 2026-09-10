@@ -29,6 +29,7 @@ import { format, addDays } from "date-fns";
 import {
   getPakistanTodayString,
   getPakistanTomorrowString,
+  getPakistanDateString,
 } from "@utils/dateHelpers";
 import { StackNavigationProp } from "@react-navigation/stack";
 import { StudentHomeStackParamList } from "@navigation/types";
@@ -78,10 +79,19 @@ const StudentHomeScreen: React.FC<{
   };
   const [myRoutes, setMyRoutes] = useState<any[]>([]);
   const [todayRides, setTodayRides] = useState<any[]>([]);
+  const [waitingEarlyCount, setWaitingEarlyCount] = useState(0);
   const [feeStatus, setFeeStatus] = useState<
-    "pending" | "submitted" | "verified"
+    "pending" | "submitted" | "verified" | "exempt"
   >("pending");
   const [feePayment, setFeePayment] = useState<any>(null);
+  const [isExempt, setIsExempt] = useState(false);
+  const [feeDocExempt, setFeeDocExempt] = useState(false);
+  const [collDocExempt, setCollDocExempt] = useState(false);
+
+  // Combine exemption states
+  useEffect(() => {
+    setIsExempt(feeDocExempt || collDocExempt);
+  }, [feeDocExempt, collDocExempt]);
   const [availabilityDoc, setAvailabilityDoc] = useState<any>(null);
   const [weekAvailability, setWeekAvailability] = useState<Record<string, any>>(
     {},
@@ -91,6 +101,14 @@ const StudentHomeScreen: React.FC<{
   const [spinAnim] = useState(new Animated.Value(0));
 
   const tomorrowStr = getPakistanTomorrowString();
+
+  const [currentTime, setCurrentTime] = useState(new Date());
+  useEffect(() => {
+    const timerId = setInterval(() => {
+      setCurrentTime(new Date());
+    }, 1000);
+    return () => clearInterval(timerId);
+  }, []);
 
   useFocusEffect(
     useCallback(() => {
@@ -153,8 +171,6 @@ const StudentHomeScreen: React.FC<{
                   allRidesMap.delete(change.doc.id);
                 } else if (
                   rData.date === todayStr &&
-                  rData.source !== "earlyRideSharing" &&
-                  !rData.earlyRideRequestId &&
                   isRideVisibleToStudent(rData, currentUser.uid)
                 ) {
                   allRidesMap.set(change.doc.id, { rideId: change.doc.id, ...rData });
@@ -182,8 +198,76 @@ const StudentHomeScreen: React.FC<{
           );
           unsubscribeRideFns.push(unsub);
         });
+
+        // 2b. Explicitly fetch early rides for the student
+        const earlyRideQuery = query(
+          collection(db, COLLECTIONS.RIDES),
+          where("passengerIds", "array-contains", currentUser.uid),
+          where("status", "in", ["scheduled", "active", "completed"])
+        );
+        const unsubEarly = onSnapshot(
+          earlyRideQuery,
+          (snapshot) => {
+            if (!auth.currentUser) return;
+            const todayStr = getPakistanTodayString();
+
+            snapshot.docChanges().forEach((change) => {
+              const rData = change.doc.data();
+              if (change.type === "removed") {
+                allRidesMap.delete(change.doc.id);
+              } else if (
+                rData.date === todayStr &&
+                isRideVisibleToStudent(rData, currentUser.uid)
+              ) {
+                allRidesMap.set(change.doc.id, { rideId: change.doc.id, ...rData });
+              } else {
+                allRidesMap.delete(change.doc.id);
+              }
+            });
+
+            let rides = Array.from(allRidesMap.values());
+            rides.sort((a, b) => {
+              const priority: any = { active: 3, scheduled: 2, completed: 1 };
+              const pA = priority[a.status] || 0;
+              const pB = priority[b.status] || 0;
+              if (pA !== pB) return pB - pA;
+              const timeA = a.departureTime || "23:59";
+              const timeB = b.departureTime || "23:59";
+              return timeA.localeCompare(timeB);
+            });
+            setTodayRides(rides);
+          },
+          (error: any) => {
+            if (error.code === "permission-denied") return;
+            console.error("Early ride listener error:", error);
+          }
+        );
+        unsubscribeRideFns.push(unsubEarly);
+        
+        // 2c. Fetch Waiting Early Ride Requests for the student
+        const waitingReqQuery = query(
+          collection(db, COLLECTIONS.EARLY_RIDE_REQUESTS),
+          where("status", "==", "waiting")
+        );
+        const unsubWaitingReq = onSnapshot(waitingReqQuery, (snapshot) => {
+          if (!auth.currentUser) return;
+          const todayStr = getPakistanTodayString();
+          let count = 0;
+          snapshot.forEach((d) => {
+            const req = d.data();
+            const reqDate = req.createdAt?.toDate ? req.createdAt.toDate() : new Date();
+            if (getPakistanDateString(reqDate) !== todayStr) return;
+            
+            if ((req.studentsJoined || []).some((s: any) => s.studentId === currentUser.uid)) {
+              count++;
+            }
+          });
+          setWaitingEarlyCount(count);
+        });
+        unsubscribeRideFns.push(unsubWaitingReq);
       } else {
         setTodayRides([]);
+        setWaitingEarlyCount(0);
       }
 
       // 3. Fee Status Listener
@@ -191,8 +275,7 @@ const StudentHomeScreen: React.FC<{
       const feeQuery = query(
         collection(db, COLLECTIONS.FEE_PAYMENTS),
         where("studentId", "==", currentUser.uid),
-        where("month", "==", currentMonth),
-        limit(1),
+        where("month", "==", currentMonth)
       );
 
       const unsubscribeFee = onSnapshot(
@@ -200,10 +283,15 @@ const StudentHomeScreen: React.FC<{
         (snapshot) => {
           if (!auth.currentUser) return;
           if (!snapshot.empty) {
-            const paymentData = snapshot.docs[0].data();
-            setFeeStatus(paymentData.paymentStatus); // 'verified', 'submitted', or 'pending'
+            const docs = snapshot.docs.map(d => d.data());
+            const exemptDoc = docs.find(d => d.feeExempt === true || d.paymentStatus === 'exempt');
+            const paymentData = exemptDoc || docs[0]; // Prefer exempt doc, else take first
+            
+            setFeeDocExempt(!!exemptDoc);
+            setFeeStatus(exemptDoc ? "exempt" : paymentData.paymentStatus);
             setFeePayment(paymentData);
           } else {
+            setFeeDocExempt(false);
             setFeeStatus("pending");
             setFeePayment(null);
           }
@@ -213,6 +301,25 @@ const StudentHomeScreen: React.FC<{
           console.error("Fee listener error:", error);
         },
       );
+
+      // Exemption Listener
+      const exemptionsQuery = query(
+        collection(db, COLLECTIONS.EXEMPTIONS),
+        where('studentId', '==', currentUser.uid)
+      );
+
+      const unsubscribeExemption = onSnapshot(exemptionsQuery, (snapshot) => {
+        if (!auth.currentUser) return;
+        const docs = snapshot.docs.map(d => d.data());
+        const isExemptMatch = docs.some(docData => {
+          const isUserMatch = docData.studentId === currentUser.uid || docData.userId === currentUser.uid;
+          const isMonthMatch = docData.month === currentMonth || !docData.month;
+          return isUserMatch && isMonthMatch;
+        });
+        setCollDocExempt(isExemptMatch);
+      }, (error: { code?: string }) => {
+        if (error.code === 'permission-denied') return;
+      });
 
       // 4. Availability Listener for Tomorrow
       const availDocId = `${currentUser.uid}_${tomorrowStr}`;
@@ -262,6 +369,7 @@ const StudentHomeScreen: React.FC<{
         unsubscribeRoute();
         unsubscribeRideFns.forEach(unsub => unsub());
         unsubscribeFee();
+        unsubscribeExemption();
         unsubscribeAvail();
         unsubscribeWeek();
       };
@@ -316,11 +424,16 @@ const StudentHomeScreen: React.FC<{
 
   const getDayStatusColor = (dateStr: string) => {
     const avail = weekAvailability[dateStr];
-    const isToday = getPakistanTodayString() === dateStr;
     if (avail?.isAvailable === true) return "#16A34A";
     if (avail?.isAvailable === false) return "#DC2626";
-    if (isToday) return COLORS.primary;
-    return "#E5E7EB";
+    
+    const todayStr = getPakistanTodayString();
+    const tomorrowStr = format(addDays(new Date(), 1), "yyyy-MM-dd");
+    
+    if (dateStr === tomorrowStr) return COLORS.primary;
+    if (dateStr === todayStr) return "#9CA3AF";
+
+    return "black";
   };
 
   return (
@@ -338,7 +451,10 @@ const StudentHomeScreen: React.FC<{
               <View>
                 <Text style={styles.greeting}>{getGreeting()},</Text>
                 <Text style={styles.userName}>
-                  {currentUser?.fullName?.split(" ")[0]}
+                  {currentUser?.fullName}
+                </Text>
+                <Text style={{ fontSize: 13, color: "rgba(255, 255, 255, 0.8)", marginTop: 2 }}>
+                  {format(new Date(), "EEEE, MMMM d")}
                 </Text>
               </View>
               <TouchableOpacity
@@ -360,41 +476,84 @@ const StudentHomeScreen: React.FC<{
             </View>
           </View>
 
-          {/* ── Stats Row ── */}
-          <View style={styles.statsRow}>
-            <View style={styles.statsCol}>
-              <Text style={styles.statsValue} numberOfLines={1}>
-                {myRoutes.length > 1
-                  ? "Multiple Routes"
-                  : myRoutes.length === 1 && myRoutes[0].routeName
-                  ? myRoutes[0].routeName.split(" —")[0] ||
-                    myRoutes[0].routeName.split(" -")[0]
-                  : "—"}
-              </Text>
-              <Text style={styles.statsLabel}>Route</Text>
-            </View>
-            <View style={styles.divider} />
-            <View style={styles.statsCol}>
+          {/* ── Summary Card ── */}
+          <View style={styles.summaryCard}>
+            <View style={styles.summaryItem}>
+              <MaterialCommunityIcons
+                name="map-marker-path"
+                size={20}
+                color={COLORS.primary}
+              />
               <Text
                 style={[
-                  styles.statsValue,
+                  styles.summaryNumber,
+                  { color: COLORS.primary, fontSize: myRoutes.length > 1 ? 16 : 24, marginTop: myRoutes.length > 1 ? 8 : 0 },
+                ]}
+                numberOfLines={1}
+              >
+                {myRoutes.length > 1
+                  ? "Multiple"
+                  : myRoutes.length}
+              </Text>
+              <Text style={styles.summaryLabel}>Routes</Text>
+            </View>
+
+            <View style={styles.summaryDivider} />
+
+            <View style={styles.summaryItem}>
+              <MaterialCommunityIcons
+                name="credit-card-outline"
+                size={20}
+                color={
+                  isExempt
+                    ? "#6366F1"
+                    : feeStatus === "verified"
+                    ? "#16A34A"
+                    : feeStatus === "submitted"
+                    ? "#F59E0B"
+                    : "#DC2626"
+                }
+              />
+              <Text
+                style={[
+                  styles.summaryNumber,
                   {
+                    fontSize: 16,
+                    marginTop: 8,
                     color:
-                      feeStatus === "verified"
+                      isExempt
+                        ? "#6366F1"
+                        : feeStatus === "verified"
                         ? "#16A34A"
                         : feeStatus === "submitted"
-                          ? "#F59E0B"
-                          : "#DC2626",
+                        ? "#F59E0B"
+                        : "#DC2626",
                   },
                 ]}
               >
-                {feeStatus === "verified"
+                {isExempt
+                  ? "Exempt"
+                  : feeStatus === "verified"
                   ? "Paid"
                   : feeStatus === "submitted"
-                    ? "Review"
-                    : "Due"}
+                  ? "Review"
+                  : "Unpaid"}
               </Text>
-              <Text style={styles.statsLabel}>Fee</Text>
+              <Text style={styles.summaryLabel}>Fee</Text>
+            </View>
+
+            <View style={styles.summaryDivider} />
+
+            <View style={styles.summaryItem}>
+              <MaterialCommunityIcons
+                name="bus"
+                size={20}
+                color={COLORS.accent}
+              />
+              <Text style={[styles.summaryNumber, { color: COLORS.accent }]}>
+                {todayRides.length + waitingEarlyCount}
+              </Text>
+              <Text style={styles.summaryLabel}>Rides Today</Text>
             </View>
           </View>
 
@@ -481,7 +640,9 @@ const StudentHomeScreen: React.FC<{
             <TouchableOpacity
               style={[
                 styles.miniCard,
-                feeStatus === "verified"
+                isExempt 
+                  ? { backgroundColor: '#EEF2FF', borderColor: '#C7D2FE' }
+                  : feeStatus === "verified"
                   ? styles.availableCard
                   : feeStatus === "submitted"
                     ? styles.notMarkedCard
@@ -492,7 +653,9 @@ const StudentHomeScreen: React.FC<{
               <View style={styles.miniCardHeader}>
                 <MaterialCommunityIcons
                   name={
-                    feeStatus === "verified"
+                    isExempt
+                      ? "check-decagram"
+                      : feeStatus === "verified"
                       ? "credit-card-check"
                       : feeStatus === "submitted"
                         ? "clock-outline"
@@ -500,7 +663,9 @@ const StudentHomeScreen: React.FC<{
                   }
                   size={16}
                   color={
-                    feeStatus === "verified"
+                    isExempt
+                      ? "#6366F1"
+                      : feeStatus === "verified"
                       ? "#16A34A"
                       : feeStatus === "submitted"
                         ? "#F59E0B"
@@ -512,7 +677,9 @@ const StudentHomeScreen: React.FC<{
                     styles.miniCardTitle,
                     {
                       color:
-                        feeStatus === "verified"
+                        isExempt
+                          ? "#6366F1"
+                          : feeStatus === "verified"
                           ? "#16A34A"
                           : feeStatus === "submitted"
                             ? "#92400E"
@@ -528,7 +695,9 @@ const StudentHomeScreen: React.FC<{
                   styles.miniCardStatus,
                   {
                     color:
-                      feeStatus === "verified"
+                      isExempt
+                        ? "#6366F1"
+                        : feeStatus === "verified"
                         ? "#16A34A"
                         : feeStatus === "submitted"
                           ? "#92400E"
@@ -537,30 +706,91 @@ const StudentHomeScreen: React.FC<{
                   },
                 ]}
               >
-                {feeStatus === "verified"
+                {isExempt
+                  ? "Exempt"
+                  : feeStatus === "verified"
                   ? "Paid ✓"
                   : feeStatus === "submitted"
                     ? "Under Review"
                     : "Fee Due"}
               </Text>
-              <Text style={styles.miniCardSub}>
-                {feeStatus === "verified"
-                  ? format(new Date(), "MMMM")
-                  : feeStatus === "submitted"
-                    ? "Admin verifying"
-                    : "Tap to pay"}
-              </Text>
+              {!isExempt && (
+                <Text style={styles.miniCardSub}>
+                  {feeStatus === "verified"
+                    ? format(new Date(), "MMMM")
+                    : feeStatus === "submitted"
+                      ? "Admin verifying"
+                      : "Tap to pay"}
+                </Text>
+              )}
             </TouchableOpacity>
           </ScrollView>
+
+          {/* ── Upcoming Availability Section ── */}
+          <View style={styles.sectionPadding}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, marginTop: 10 }}>
+              <Text style={[styles.sectionTitle, { fontWeight: 'bold', marginBottom: 0, marginTop: 0 }]}>This Week</Text>
+              <Text style={{ color: '#6B7280', fontSize: 14 }}>{format(currentTime, "h:mm a")}</Text>
+            </View>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.chipsRow}
+            >
+              {Array.from({ length: 7 }, (_, i) => {
+                const date = addDays(new Date(), i);
+                const dateStr = format(date, "yyyy-MM-dd");
+                const dayName = format(date, "EEE");
+                const dayNum = format(date, "d");
+                const statusColor = getDayStatusColor(dateStr);
+                const isToday = getPakistanTodayString() === dateStr;
+                
+                let cardBackgroundColor = '#ffffff';
+                if (statusColor === "#16A34A") cardBackgroundColor = 'rgba(22, 163, 74, 0.1)';
+                else if (statusColor === "#DC2626") cardBackgroundColor = 'rgba(220, 38, 38, 0.1)';
+                else if (statusColor === COLORS.primary) cardBackgroundColor = '#eff6ff'; // Light blue for tomorrow pending
+                else if (statusColor === "#9CA3AF") cardBackgroundColor = '#f3f4f6'; // Light grey for no response
+                else if (statusColor === "black") cardBackgroundColor = '#ffffff';
+
+                const cardBorderWidth = 1.5;
+
+                return (
+                  <View
+                    key={i}
+                    style={[
+                      styles.dayChip,
+                      {
+                        borderColor: statusColor,
+                        backgroundColor: cardBackgroundColor,
+                        borderWidth: cardBorderWidth,
+                      },
+                    ]}
+                  >
+                    <Text style={[styles.dayLabel, { color: 'black' }]}>{dayName}</Text>
+                    <Text
+                      style={[
+                        styles.dayNum,
+                        { color: 'black' }
+                      ]}
+                    >
+                      {dayNum}
+                    </Text>
+                  </View>
+                );
+              })}
+            </ScrollView>
+          </View>
 
           {/* ── My Routes Section ── */}
           {myRoutes.length > 0 && (
             <View style={styles.sectionPadding}>
-              <Text style={styles.sectionTitle}>{myRoutes.length > 1 ? "My Routes" : "My Route"}</Text>
+              <Text style={[styles.sectionTitle, { fontWeight: 'bold' }]}>
+                {myRoutes.length > 1 ? "My Routes" : "My Route"}
+              </Text>
               {myRoutes.map((route, index) => {
                 const stops = getRouteStops(currentUser, route.id);
                 return (
-                  <View key={route.id} style={[styles.routeCard, index > 0 && { marginTop: 12 }]}>
+                  <View key={route.id} style={[styles.routeCard, { marginBottom: 16 }]}>
                     <View style={styles.routeCardHeader}>
                       <MaterialCommunityIcons name="bus-side" size={20} color={COLORS.primary} />
                       <Text style={styles.routeCardTitle}>{route.routeName || route.name || "Route"}</Text>
@@ -592,70 +822,24 @@ const StudentHomeScreen: React.FC<{
             </View>
           )}
 
-          {/* ── Upcoming Availability Section ── */}
-          <View style={styles.sectionPadding}>
-            <Text style={styles.sectionTitle}>This Week</Text>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.chipsRow}
-            >
-              {Array.from({ length: 7 }, (_, i) => {
-                const date = addDays(new Date(), i);
-                const dateStr = format(date, "yyyy-MM-dd");
-                const dayName = format(date, "EEE");
-                const dayNum = format(date, "d");
-                const statusColor = getDayStatusColor(dateStr);
-
-                return (
-                  <View
-                    key={i}
-                    style={[
-                      styles.dayChip,
-                      {
-                        borderColor: statusColor,
-                        borderWidth: statusColor === "#E5E7EB" ? 1 : 1.5,
-                      },
-                    ]}
-                  >
-                    <Text style={styles.dayLabel}>{dayName}</Text>
-                    <Text
-                      style={[
-                        styles.dayNum,
-                        {
-                          color:
-                            statusColor === "#E5E7EB"
-                              ? COLORS.text
-                              : statusColor,
-                        },
-                      ]}
-                    >
-                      {dayNum}
-                    </Text>
-                  </View>
-                );
-              })}
-            </ScrollView>
-          </View>
-
           {/* ── Today's Rides Section (Moved to Bottom) ── */}
           <View style={styles.sectionPadding}>
-            <Text style={styles.sectionTitle}>Today's Rides</Text>
-            <View style={styles.todayCardWrapper}>
-              {todayRides.length === 0 ? (
-                <View style={styles.noRideCard}>
-                  <MaterialCommunityIcons
-                    name="bus-clock"
-                    size={36}
-                    color="#D1D5DB"
-                  />
-                  <Text style={styles.noRideTitle}>No rides today</Text>
-                  <Text style={styles.noRideSub}>
-                    Your driver hasn't scheduled any rides yet
-                  </Text>
-                </View>
-              ) : (
-                todayRides.map((ride) => {
+            <Text style={[styles.sectionTitle, { fontWeight: 'bold' }]}>Today's Rides</Text>
+            {todayRides.length === 0 ? (
+              <View style={styles.noRideCard}>
+                <MaterialCommunityIcons
+                  name="bus-clock"
+                  size={36}
+                  color="#D1D5DB"
+                />
+                <Text style={styles.noRideTitle}>No rides today</Text>
+                <Text style={styles.noRideSub}>
+                  Your driver hasn't scheduled any rides yet
+                </Text>
+              </View>
+            ) : (
+              todayRides.map((ride) => {
+                  const stops = getRouteStops(currentUser, ride.routeId);
                   if (ride.status === "scheduled") {
                     return (
                       <View key={ride.rideId} style={[styles.rideStateCard, { marginBottom: 16 }]}>
@@ -685,6 +869,16 @@ const StudentHomeScreen: React.FC<{
                         <View style={styles.rideMiddleRow}>
                           <View style={styles.rideInfoItem}>
                             <MaterialCommunityIcons
+                              name="account-tie"
+                              size={14}
+                              color={COLORS.textSecondary}
+                            />
+                            <Text style={styles.rideInfoText}>
+                              {ride.driverName || "Driver"}
+                            </Text>
+                          </View>
+                          <View style={styles.rideInfoItem}>
+                            <MaterialCommunityIcons
                               name="clock-outline"
                               size={14}
                               color={COLORS.textSecondary}
@@ -693,17 +887,26 @@ const StudentHomeScreen: React.FC<{
                               {getRideTimeDisplay(ride)}
                             </Text>
                           </View>
-                          <View style={styles.rideInfoItem}>
-                            <MaterialCommunityIcons
-                              name="account"
-                              size={14}
-                              color={COLORS.textSecondary}
-                            />
-                            <Text style={styles.rideInfoText}>
-                              {ride.driverName}
+                        </View>
+
+                        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 15, marginBottom: 15 }}>
+                          <View style={{ alignItems: 'center', flex: 1 }}>
+                            <MaterialCommunityIcons name="map-marker" size={20} color="#16A34A" />
+                            <Text style={{ fontSize: 10, color: '#9CA3AF', textTransform: 'uppercase', marginTop: 4 }}>Pickup</Text>
+                            <Text style={{ fontSize: 13, fontWeight: 'bold', color: '#1F2937', marginTop: 2, textAlign: 'center' }} numberOfLines={1}>
+                              {stops.pickupStop || "Not assigned"}
+                            </Text>
+                          </View>
+                          <View style={{ flex: 1, height: 2, backgroundColor: '#CBD5E1', marginHorizontal: 10, marginTop: -15 }} />
+                          <View style={{ alignItems: 'center', flex: 1 }}>
+                            <MaterialCommunityIcons name="map-marker-check" size={20} color="#DC2626" />
+                            <Text style={{ fontSize: 10, color: '#9CA3AF', textTransform: 'uppercase', marginTop: 4 }}>Drop</Text>
+                            <Text style={{ fontSize: 13, fontWeight: 'bold', color: '#1F2937', marginTop: 2, textAlign: 'center' }} numberOfLines={1}>
+                              {stops.dropStop || "Not assigned"}
                             </Text>
                           </View>
                         </View>
+
                         <TouchableOpacity
                           style={[
                             styles.rideActionBtn,
@@ -763,6 +966,16 @@ const StudentHomeScreen: React.FC<{
                         <View style={styles.rideMiddleRow}>
                           <View style={styles.rideInfoItem}>
                             <MaterialCommunityIcons
+                              name="account-tie"
+                              size={14}
+                              color={COLORS.textSecondary}
+                            />
+                            <Text style={styles.rideInfoText}>
+                              {ride.driverName || "Driver"}
+                            </Text>
+                          </View>
+                          <View style={styles.rideInfoItem}>
+                            <MaterialCommunityIcons
                               name="clock-outline"
                               size={14}
                               color={COLORS.textSecondary}
@@ -771,17 +984,26 @@ const StudentHomeScreen: React.FC<{
                               {getRideTimeDisplay(ride)}
                             </Text>
                           </View>
-                          <View style={styles.rideInfoItem}>
-                            <MaterialCommunityIcons
-                              name="account"
-                              size={14}
-                              color={COLORS.textSecondary}
-                            />
-                            <Text style={styles.rideInfoText}>
-                              {ride.driverName}
+                        </View>
+
+                        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 15, marginBottom: 15 }}>
+                          <View style={{ alignItems: 'center', flex: 1 }}>
+                            <MaterialCommunityIcons name="map-marker" size={20} color="#16A34A" />
+                            <Text style={{ fontSize: 10, color: '#9CA3AF', textTransform: 'uppercase', marginTop: 4 }}>Pickup</Text>
+                            <Text style={{ fontSize: 13, fontWeight: 'bold', color: '#1F2937', marginTop: 2, textAlign: 'center' }} numberOfLines={1}>
+                              {stops.pickupStop || "Not assigned"}
+                            </Text>
+                          </View>
+                          <View style={{ flex: 1, height: 2, backgroundColor: '#CBD5E1', marginHorizontal: 10, marginTop: -15 }} />
+                          <View style={{ alignItems: 'center', flex: 1 }}>
+                            <MaterialCommunityIcons name="map-marker-check" size={20} color="#DC2626" />
+                            <Text style={{ fontSize: 10, color: '#9CA3AF', textTransform: 'uppercase', marginTop: 4 }}>Drop</Text>
+                            <Text style={{ fontSize: 13, fontWeight: 'bold', color: '#1F2937', marginTop: 2, textAlign: 'center' }} numberOfLines={1}>
+                              {stops.dropStop || "Not assigned"}
                             </Text>
                           </View>
                         </View>
+
                         <TouchableOpacity
                           style={[
                             styles.rideActionBtn,
@@ -835,6 +1057,16 @@ const StudentHomeScreen: React.FC<{
                         <View style={styles.rideMiddleRow}>
                           <View style={styles.rideInfoItem}>
                             <MaterialCommunityIcons
+                              name="account-tie"
+                              size={14}
+                              color={COLORS.textSecondary}
+                            />
+                            <Text style={styles.rideInfoText}>
+                              {ride.driverName || "Driver"}
+                            </Text>
+                          </View>
+                          <View style={styles.rideInfoItem}>
+                            <MaterialCommunityIcons
                               name="check-circle"
                               size={14}
                               color="#16A34A"
@@ -845,19 +1077,25 @@ const StudentHomeScreen: React.FC<{
                                 { color: "#16A34A", fontWeight: "600" },
                               ]}
                             >
-                              Ride completed
+                              Completed
                             </Text>
                           </View>
-                          <View style={styles.rideInfoItem}>
-                            <MaterialCommunityIcons
-                              name="calendar-check"
-                              size={14}
-                              color={COLORS.textSecondary}
-                            />
-                            <Text style={styles.rideInfoText}>
-                              {ride.date
-                                ? format(new Date(ride.date), "MMM d, yyyy")
-                                : format(new Date(), "MMM d, yyyy")}
+                        </View>
+
+                        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 15, marginBottom: 15 }}>
+                          <View style={{ alignItems: 'center', flex: 1 }}>
+                            <MaterialCommunityIcons name="map-marker" size={20} color="#16A34A" />
+                            <Text style={{ fontSize: 10, color: '#9CA3AF', textTransform: 'uppercase', marginTop: 4 }}>Pickup</Text>
+                            <Text style={{ fontSize: 13, fontWeight: 'bold', color: '#1F2937', marginTop: 2, textAlign: 'center' }} numberOfLines={1}>
+                              {stops.pickupStop || "Not assigned"}
+                            </Text>
+                          </View>
+                          <View style={{ flex: 1, height: 2, backgroundColor: '#CBD5E1', marginHorizontal: 10, marginTop: -15 }} />
+                          <View style={{ alignItems: 'center', flex: 1 }}>
+                            <MaterialCommunityIcons name="map-marker-check" size={20} color="#DC2626" />
+                            <Text style={{ fontSize: 10, color: '#9CA3AF', textTransform: 'uppercase', marginTop: 4 }}>Drop</Text>
+                            <Text style={{ fontSize: 13, fontWeight: 'bold', color: '#1F2937', marginTop: 2, textAlign: 'center' }} numberOfLines={1}>
+                              {stops.dropStop || "Not assigned"}
                             </Text>
                           </View>
                         </View>
@@ -913,8 +1151,7 @@ const StudentHomeScreen: React.FC<{
                   }
                   return null;
                 })
-              )}
-            </View>
+            )}
           </View>
 
           <View style={{ height: 40 }} />
@@ -927,7 +1164,12 @@ const StudentHomeScreen: React.FC<{
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: "#F8F9FA" },
   centered: { flex: 1, justifyContent: "center", alignItems: "center" },
-  header: { backgroundColor: "#1A3C5E", padding: 20, paddingTop: 50 },
+  header: {
+    backgroundColor: "#1A3C5E",
+    paddingTop: 50,
+    paddingBottom: 40,
+    paddingHorizontal: 20,
+  },
   headerTop: {
     flexDirection: "row",
     justifyContent: "space-between",
@@ -935,19 +1177,25 @@ const styles = StyleSheet.create({
   },
   greeting: { fontSize: 13, color: "white", opacity: 0.8 },
   userName: { fontSize: 20, fontWeight: "700", color: "white", marginTop: 2 },
-  statsRow: {
-    flexDirection: "row",
+  summaryCard: {
     backgroundColor: "white",
-    paddingVertical: 16,
-    paddingHorizontal: 16,
-    borderBottomWidth: 1,
-    borderColor: "#F3F4F6",
+    marginHorizontal: 16,
+    marginTop: -20,
+    borderRadius: 16,
+    padding: 16,
+    shadowColor: "#1A3C5E",
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.1,
+    shadowRadius: 16,
+    elevation: 5,
+    flexDirection: "row",
     alignItems: "center",
+    justifyContent: "space-between",
   },
-  statsCol: { flex: 1, alignItems: "center" },
-  statsValue: { fontSize: 16, fontWeight: "700", color: COLORS.primary },
-  statsLabel: { fontSize: 11, color: COLORS.textSecondary, marginTop: 2 },
-  divider: { width: 1, height: 30, backgroundColor: "#F3F4F6" },
+  summaryItem: { flex: 1, alignItems: "center" },
+  summaryNumber: { fontSize: 24, fontWeight: "700", marginBottom: 2 },
+  summaryLabel: { fontSize: 12, color: "#6B7280", fontWeight: "500" },
+  summaryDivider: { width: 1, height: 32, backgroundColor: "#E5E7EB" },
   quickCardsScroll: { paddingHorizontal: 16, paddingVertical: 12, gap: 10 },
   miniCard: {
     width: 150,
@@ -1058,19 +1306,18 @@ const styles = StyleSheet.create({
   },
   rideCard: { backgroundColor: "white", borderRadius: 12, overflow: "hidden" },
   todayCardWrapper: {
-    backgroundColor: "white",
-    borderRadius: 16,
-    overflow: "hidden",
-    borderWidth: 1,
-    borderColor: "#F0F0F0",
     marginBottom: 24,
   },
   rideStateCard: {
     backgroundColor: "white",
     borderRadius: 16,
     overflow: "hidden",
-    borderWidth: 0,
-    elevation: 0,
+    borderWidth: 1,
+    borderColor: "#F0F0F0",
+    elevation: 2,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
     padding: 16,
     position: "relative",
   },

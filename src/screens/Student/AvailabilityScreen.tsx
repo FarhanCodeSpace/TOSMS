@@ -10,6 +10,7 @@ import {
   KeyboardAvoidingView,
 } from "react-native";
 import { Text, TextInput, Button, Card } from "react-native-paper";
+import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { db } from "@config/firebase";
 import { COLLECTIONS } from "@config/firebaseCollections";
 import {
@@ -205,19 +206,19 @@ export const AvailabilityScreen: React.FC<AvailabilityScreenProps> = ({
       behavior={Platform.OS === "ios" ? "padding" : "height"}
       style={{ flex: 1, backgroundColor: COLORS.background }}
     >
+      <View style={styles.bannerContainer}>
+        <MaterialCommunityIcons name="calendar-clock" size={28} color="#ffffff" />
+        <View style={styles.bannerTextContainer}>
+          <Text style={styles.bannerSubtitle}>Tomorrow's Availability</Text>
+          <Text style={styles.bannerDate}>{tomorrowDisplay}</Text>
+        </View>
+      </View>
+
       <ScrollView
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        <Text style={styles.title}>Mark Your Availability</Text>
-        <Text style={styles.subtitle}>
-          Let admin know if you need transport tomorrow
-        </Text>
-
-        <View style={styles.dateContainer}>
-          <Text style={styles.dateText}>Tomorrow — {tomorrowDisplay}</Text>
-        </View>
 
         <View style={styles.selectionRow}>
           <TouchableOpacity
@@ -306,30 +307,30 @@ export const AvailabilityScreen: React.FC<AvailabilityScreenProps> = ({
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.background },
+  bannerContainer: {
+    backgroundColor: '#1e3a5f',
+    paddingHorizontal: 20,
+    paddingBottom: 20,
+    paddingTop: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  bannerTextContainer: {
+    marginLeft: 15,
+    flexDirection: 'column',
+  },
+  bannerSubtitle: {
+    color: '#cbd5e1',
+    fontSize: 14,
+  },
+  bannerDate: {
+    color: '#ffffff',
+    fontSize: 18,
+    fontWeight: 'bold',
+    marginTop: 2,
+  },
   content: { padding: SPACING.lg, paddingBottom: 10 },
   loadingContainer: { flex: 1, justifyContent: "center", alignItems: "center" },
-  title: {
-    fontSize: FONTS.xxl,
-    fontWeight: "bold",
-    color: COLORS.primary,
-    marginBottom: SPACING.xs,
-  },
-  subtitle: {
-    fontSize: FONTS.md,
-    color: COLORS.textSecondary,
-    marginBottom: SPACING.xl,
-  },
-  dateContainer: {
-    backgroundColor: COLORS.surface,
-    padding: SPACING.md,
-    borderRadius: 8,
-    marginBottom: SPACING.xl,
-    alignItems: "center",
-    borderLeftWidth: 4,
-    borderLeftColor: COLORS.accent,
-    elevation: 1,
-  },
-  dateText: { fontSize: FONTS.lg, fontWeight: "bold", color: COLORS.text },
   selectionRow: {
     flexDirection: "row",
     justifyContent: "space-between",

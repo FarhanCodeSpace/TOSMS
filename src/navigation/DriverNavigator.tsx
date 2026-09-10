@@ -20,6 +20,7 @@ import {
   DriverMyRouteScreen,
   TodayStudentsScreen,
   DriverQuickRideScreen,
+  DriverEditProfileScreen,
 } from "@screens/Driver";
 import { COLORS } from "@constants/theme";
 
@@ -27,6 +28,7 @@ const Tab = createBottomTabNavigator<DriverTabParamList>();
 const HomeStack = createStackNavigator<DriverHomeStackParamList>();
 const ActiveRideStack = createStackNavigator<DriverActiveRideStackParamList>();
 const MyRouteStack = createStackNavigator<DriverMyRouteStackParamList>();
+const ProfileStack = createStackNavigator<DriverProfileStackParamList>();
 
 const HomeStackNavigator = () => (
   <HomeStack.Navigator screenOptions={{ headerShown: false }}>
@@ -38,7 +40,18 @@ const HomeStackNavigator = () => (
     <HomeStack.Screen
       name="DriverAvailability"
       component={DriverAvailabilityScreen}
-      options={{ title: "Availability" }}
+      options={{
+        headerShown: true,
+        title: 'Availability',
+        headerStyle: { 
+          backgroundColor: '#1e3a5f',
+          elevation: 0,
+          shadowOpacity: 0,
+          borderBottomWidth: 0,
+        },
+        headerTintColor: '#ffffff',
+        headerTitleAlign: 'center',
+      }}
     />
     <HomeStack.Screen
       name="ActiveRide"
@@ -63,7 +76,18 @@ const HomeStackNavigator = () => (
     <HomeStack.Screen
       name="DriverProfile"
       component={DriverProfileScreen}
-      options={{ title: "Profile", headerShown: true }}
+      options={{ headerShown: false }}
+    />
+    <HomeStack.Screen
+      name="DriverEditProfile"
+      component={DriverEditProfileScreen}
+      options={{
+        headerShown: true,
+        title: 'Edit Profile',
+        headerStyle: { backgroundColor: COLORS.primary },
+        headerTintColor: '#ffffff',
+        headerTitleAlign: 'center',
+      }}
     />
   </HomeStack.Navigator>
 );
@@ -86,6 +110,27 @@ const ActiveRideStackNavigator = () => (
       options={{ title: "Ride Summary" }}
     />
   </ActiveRideStack.Navigator>
+);
+
+const ProfileStackNavigator = () => (
+  <ProfileStack.Navigator screenOptions={{ headerShown: false }}>
+    <ProfileStack.Screen
+      name="DriverProfile"
+      component={DriverProfileScreen}
+      options={{ headerShown: false }}
+    />
+    <ProfileStack.Screen
+      name="DriverEditProfile"
+      component={DriverEditProfileScreen}
+      options={{
+        headerShown: true,
+        title: 'Edit Profile',
+        headerStyle: { backgroundColor: COLORS.primary },
+        headerTintColor: '#ffffff',
+        headerTitleAlign: 'center',
+      }}
+    />
+  </ProfileStack.Navigator>
 );
 
 export const DriverNavigator = () => {
@@ -144,7 +189,7 @@ export const DriverNavigator = () => {
       />
       <Tab.Screen
         name="ProfileTab"
-        component={DriverProfileScreen}
+        component={ProfileStackNavigator}
         options={{ tabBarLabel: "Profile" }}
       />
     </Tab.Navigator>

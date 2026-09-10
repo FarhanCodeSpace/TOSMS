@@ -133,6 +133,14 @@ const StudentAvailabilityScreen: React.FC<StudentAvailabilityScreenProps> = ({
       onPress={Keyboard.dismiss}
       accessible={false}
     >
+      <View style={styles.bannerContainer}>
+        <MaterialCommunityIcons name="calendar-clock" size={28} color="#ffffff" />
+        <View style={styles.bannerTextContainer}>
+          <Text style={styles.bannerSubtitle}>Tomorrow's Availability</Text>
+          <Text style={styles.bannerDate}>{tomorrowDisplay}</Text>
+        </View>
+      </View>
+
       <KeyboardAwareScrollView
         enableOnAndroid={true}
         extraHeight={120}
@@ -142,31 +150,6 @@ const StudentAvailabilityScreen: React.FC<StudentAvailabilityScreenProps> = ({
         viewIsInsideTabBar={true}
         enableAutomaticScroll={true}
       >
-        {/* ── Back Button ── */}
-        <TouchableOpacity
-          style={styles.backButton}
-          onPress={() => navigation.goBack()}
-        >
-          <MaterialCommunityIcons
-            name="chevron-left"
-            size={28}
-            color={COLORS.text}
-          />
-        </TouchableOpacity>
-
-        {/* ── Date Card ── */}
-        <View style={styles.dateCard}>
-          <MaterialCommunityIcons
-            name="calendar-clock"
-            size={24}
-            color="white"
-          />
-          <View style={styles.dateTextContainer}>
-            <Text style={styles.dateLabel}>Tomorrow's Availability</Text>
-            <Text style={styles.dateValue}>{tomorrowDisplay}</Text>
-          </View>
-        </View>
-
         <Text style={styles.sectionTitle}>
           Will you be using the transport?
         </Text>
@@ -178,7 +161,7 @@ const StudentAvailabilityScreen: React.FC<StudentAvailabilityScreenProps> = ({
               styles.choiceCard,
               isAvailable === true && styles.choiceCardSelectedAvailable,
             ]}
-            onPress={() => setIsAvailable(true)}
+            onPress={() => setIsAvailable((prev: any) => prev === true ? null : true)}
           >
             <MaterialCommunityIcons
               name={
@@ -207,7 +190,7 @@ const StudentAvailabilityScreen: React.FC<StudentAvailabilityScreenProps> = ({
               styles.choiceCard,
               isAvailable === false && styles.choiceCardSelectedUnavailable,
             ]}
-            onPress={() => setIsAvailable(false)}
+            onPress={() => setIsAvailable((prev: any) => prev === false ? null : false)}
           >
             <MaterialCommunityIcons
               name={
@@ -285,6 +268,29 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: "#F9FAFB",
   },
+  bannerContainer: {
+    backgroundColor: '#1e3a5f',
+    paddingBottom: 20,
+    paddingTop: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: '100%',
+  },
+  bannerTextContainer: {
+    marginLeft: 15,
+    flexDirection: 'column',
+  },
+  bannerSubtitle: {
+    color: '#ffffff',
+    fontSize: 14,
+  },
+  bannerDate: {
+    color: '#ffffff',
+    fontSize: 18,
+    fontWeight: 'bold',
+    marginTop: -2,
+  },
   scrollContent: {
     padding: 20,
     paddingTop: 10,
@@ -344,10 +350,12 @@ const styles = StyleSheet.create({
     paddingLeft: 4,
   },
   selectionContainer: {
-    gap: 12,
+    flexDirection: 'column',
     marginBottom: 20,
   },
   choiceCard: {
+    width: '100%',
+    marginBottom: 15,
     backgroundColor: "white",
     borderRadius: 16,
     padding: 20,

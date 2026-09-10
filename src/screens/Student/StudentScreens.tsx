@@ -10,6 +10,7 @@ export { AvailabilityScreen } from './AvailabilityScreen';
 export { default as StudentAvailabilityScreen } from './StudentAvailabilityScreen';
 export { default as EarlyRideWaitingScreen } from './EarlyRideWaitingScreen';
 export { default as QuickRideScreen } from './QuickRideScreen';
+export { default as ActiveScreen } from './ActiveScreen';
 
 // Fee Payment flow screens
 export { default as FeePaymentScreen } from './FeePaymentScreen';

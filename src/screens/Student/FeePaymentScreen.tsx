@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   StyleSheet,
@@ -41,10 +41,26 @@ const FeePaymentScreen: React.FC<FeePaymentScreenProps> = ({ navigation }) => {
   const [submitting, setSubmitting] = useState(false);
   const [feeAmount, setFeeAmount] = useState<number>(0);
   const [routeName, setRouteName] = useState<string>('');
-  const [paymentStatus, setPaymentStatus] = useState<{
-    id: string;
-    paymentStatus?: string;
-  } | null>(null);
+  const [paymentStatus, setPaymentStatus] = useState<any>(null);
+  const [isExempt, setIsExempt] = useState(false);
+  const [feeDocExempt, setFeeDocExempt] = useState(false);
+  const [collDocExempt, setCollDocExempt] = useState(false);
+  const wasExemptRef = useRef(false);
+
+  useEffect(() => {
+    const newIsExempt = feeDocExempt || collDocExempt;
+    
+    if (wasExemptRef.current && !newIsExempt) {
+      // Exemption was revoked while on this screen
+      navigation.navigate('StudentHome' as never);
+    }
+    
+    setIsExempt(newIsExempt);
+    
+    if (newIsExempt) {
+      wasExemptRef.current = true;
+    }
+  }, [feeDocExempt, collDocExempt, navigation]);
   
   const [selectedMethod, setSelectedMethod] = useState<PaymentMethodOption | null>(null);
 
@@ -65,21 +81,45 @@ const FeePaymentScreen: React.FC<FeePaymentScreenProps> = ({ navigation }) => {
       const feeQuery = query(
         collection(db, COLLECTIONS.FEE_PAYMENTS),
         where('studentId', '==', currentUser.uid),
-        where('month', '==', currentMonth),
-        limit(1)
+        where('month', '==', currentMonth)
       );
 
       const auth = getAuth();
       const unsubscribeFee = onSnapshot(feeQuery, (snapshot) => {
         if (!auth.currentUser) return;
         if (!snapshot.empty) {
-          setPaymentStatus({ id: snapshot.docs[0].id, ...snapshot.docs[0].data() });
+          const docs = snapshot.docs.map(d => ({ id: d.id, ...d.data() as any }));
+          const exemptDoc = docs.find(d => d.feeExempt === true || d.paymentStatus === 'exempt');
+          const data = exemptDoc || docs[0];
+          setPaymentStatus(data);
+          setFeeDocExempt(data.feeExempt === true || data.paymentStatus === 'exempt');
         } else {
           setPaymentStatus(null);
+          setFeeDocExempt(false);
         }
       }, (error: { code?: string }) => {
         if (error.code === 'permission-denied') return;
       });
+
+      const exemptionsQuery = query(
+        collection(db, COLLECTIONS.EXEMPTIONS),
+        where('studentId', '==', currentUser.uid)
+      );
+
+      const unsubscribeExemption = onSnapshot(exemptionsQuery, (snapshot) => {
+        if (!auth.currentUser) return;
+        const docs = snapshot.docs.map(d => d.data());
+        const isExemptMatch = docs.some(docData => {
+          const isUserMatch = docData.studentId === currentUser.uid || docData.userId === currentUser.uid;
+          const isMonthMatch = docData.month === currentMonth || !docData.month;
+          return isUserMatch && isMonthMatch;
+        });
+        setCollDocExempt(isExemptMatch);
+      }, (error: { code?: string }) => {
+        if (error.code === 'permission-denied') return;
+      });
+
+
 
       const routeQuery = query(
         collection(db, COLLECTIONS.ROUTES),
@@ -98,7 +138,10 @@ const FeePaymentScreen: React.FC<FeePaymentScreenProps> = ({ navigation }) => {
         setFeeAmount(companyInfoDoc.data().monthlyFee || 0);
       }
 
-      return () => unsubscribeFee();
+      return () => {
+        unsubscribeFee();
+        unsubscribeExemption();
+      };
     } catch {
       Alert.alert('Error', 'Failed to load fee information.');
     } finally {
@@ -247,6 +290,24 @@ const FeePaymentScreen: React.FC<FeePaymentScreenProps> = ({ navigation }) => {
 
   if (loading) {
     return <LoadingSpinner />;
+  }
+
+  if (isExempt || paymentStatus?.paymentStatus === 'exempt') {
+    return (
+      <View style={styles.stateContainer}>
+        <Icon name="check-circle" size={64} color="#6366F1" />
+        <Text style={styles.stateTitle}>Fee Exempted!</Text>
+        <Text style={styles.stateText}>Your fee for {currentMonthDisplay} has been exempted by the Admin.</Text>
+        <Button 
+          mode="outlined" 
+          style={{ marginTop: 24, borderRadius: 8, borderColor: COLORS.primary }}
+          textColor={COLORS.primary}
+          onPress={() => navigation.navigate('PaymentHistory')}
+        >
+          View Payment History
+        </Button>
+      </View>
+    );
   }
 
   if (paymentStatus?.paymentStatus === 'verified') {

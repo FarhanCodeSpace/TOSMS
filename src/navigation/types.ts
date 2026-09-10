@@ -43,6 +43,7 @@ export type StudentTabParamList = {
   HomeTab: undefined;
   MyRouteTab: undefined;
   QuickRideTab: undefined;
+  ActiveTab: undefined;
   MyRidesTab: undefined;
   ProfileTab: undefined;
 };
@@ -55,6 +56,7 @@ export type DriverHomeStackParamList = {
   RideSummary: { rideId: string };
   TodayStudents: { routeId: string; date: string };
   DriverProfile: undefined;
+  DriverEditProfile: undefined;
   CreateRide: undefined;
 };
 
@@ -70,6 +72,7 @@ export type DriverActiveRideStackParamList = {
 
 export type DriverProfileStackParamList = {
   DriverProfile: undefined;
+  DriverEditProfile: undefined;
 };
 
 export type DriverTabParamList = {

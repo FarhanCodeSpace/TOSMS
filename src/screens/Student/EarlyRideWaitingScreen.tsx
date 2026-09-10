@@ -213,22 +213,35 @@ const EarlyRideWaitingScreen: React.FC<EarlyRideWaitingScreenProps> = ({
 
   return (
     <View style={styles.container}>
-      <StatusBar style="dark" />
-      <ScrollView contentContainerStyle={styles.content}>
-        {/* Route header */}
-        <View style={styles.routeCard}>
+      <StatusBar style="light" />
+      
+      {/* Full-Width Header */}
+      <View style={styles.routeHeader}>
+        <TouchableOpacity 
+          onPress={() => navigation.goBack()} 
+          style={{ position: 'absolute', left: 16, bottom: 15, zIndex: 10, padding: 5 }}
+        >
+          <MaterialCommunityIcons name="arrow-left" size={28} color="#ffffff" />
+        </TouchableOpacity>
+        
+        <View style={styles.headerCenter}>
           <View style={styles.routeBadge}>
             <MaterialCommunityIcons
               name="hand-wave"
-              size={26}
+              size={24}
               color="white"
             />
           </View>
-          <Text style={styles.routeTitle}>{request.route}</Text>
-          {request.university ? (
-            <Text style={styles.routeSub}>{request.university}</Text>
-          ) : null}
+          <View style={styles.routeTitleContainer}>
+            <Text style={styles.routeTitle}>{request.route}</Text>
+            {request.university ? (
+              <Text style={styles.routeSub}>{request.university}</Text>
+            ) : null}
+          </View>
         </View>
+      </View>
+
+      <ScrollView contentContainerStyle={styles.content}>
 
         {/* Waiting banner */}
         <View style={styles.waitingBanner}>
@@ -305,7 +318,7 @@ const EarlyRideWaitingScreen: React.FC<EarlyRideWaitingScreenProps> = ({
                 <MaterialCommunityIcons
                   name="close-circle-outline"
                   size={18}
-                  color="#DC2626"
+                  color="white"
                 />
                 <Text style={styles.withdrawBtnText}>Cancel / Withdraw</Text>
               </>
@@ -327,27 +340,36 @@ const styles = StyleSheet.create({
     padding: 32,
   },
   content: { padding: 16, paddingBottom: 40 },
-  routeCard: {
+  routeHeader: {
     backgroundColor: COLORS.primary,
-    borderRadius: 16,
-    padding: 20,
+    paddingTop: 50,
+    paddingBottom: 20,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    width: "100%",
+    position: "relative",
+  },
+  headerCenter: {
     flexDirection: "row",
     alignItems: "center",
   },
   routeBadge: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     backgroundColor: "rgba(255,255,255,0.18)",
     justifyContent: "center",
     alignItems: "center",
-    marginRight: 14,
+    marginRight: 12,
+  },
+  routeTitleContainer: {
+    alignItems: "flex-start",
   },
   routeTitle: {
     fontSize: 18,
     fontWeight: "700",
     color: "white",
-    flex: 1,
   },
   routeSub: { fontSize: 13, color: "rgba(255,255,255,0.75)", marginTop: 2 },
   waitingBanner: {
@@ -411,12 +433,11 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     alignItems: "center",
     gap: 8,
-    borderWidth: 1.5,
-    borderColor: "#DC2626",
+    backgroundColor: "#DC2626",
     borderRadius: 12,
     paddingVertical: 13,
   },
-  withdrawBtnText: { fontSize: 14, fontWeight: "700", color: "#DC2626" },
+  withdrawBtnText: { fontSize: 14, fontWeight: "700", color: "white" },
   stateTitle: { fontSize: 18, fontWeight: "700", color: COLORS.text, marginTop: 16 },
   stateSubtitle: {
     fontSize: 14,

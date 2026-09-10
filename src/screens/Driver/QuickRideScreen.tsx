@@ -323,11 +323,6 @@ const DriverQuickRideScreen: React.FC<any> = ({ navigation }) => {
           <Text style={styles.headerTitle}>Quick Ride</Text>
           <Text style={styles.headerSub}>Early ride sharing for students</Text>
         </View>
-        {earlyRequests.length > 0 && (
-          <View style={styles.headerBadge}>
-            <Text style={styles.headerBadgeText}>{visibleRequests.length}</Text>
-          </View>
-        )}
       </View>
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <View style={styles.introCard}>
@@ -492,7 +487,7 @@ const DriverQuickRideScreen: React.FC<any> = ({ navigation }) => {
                     style={styles.rejectBtn}
                     onPress={() => handleReject(request.id)}
                   >
-                    <MaterialCommunityIcons name="close-circle" size={16} color="#6B7280" />
+                    <MaterialCommunityIcons name="close-circle" size={16} color="white" />
                     <Text style={styles.rejectBtnText}>Reject</Text>
                   </TouchableOpacity>
                 </View>
@@ -630,9 +625,7 @@ const styles = StyleSheet.create({
   acceptBtnText: { color: "white", fontSize: 14, fontWeight: "700" },
   rejectBtn: {
     flex: 1,
-    backgroundColor: "white",
-    borderWidth: 1.5,
-    borderColor: "#D1D5DB",
+    backgroundColor: "#DC2626",
     borderRadius: 10,
     paddingVertical: 11,
     flexDirection: "row",
@@ -640,7 +633,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 6,
   },
-  rejectBtnText: { color: "#6B7280", fontSize: 14, fontWeight: "700" },
+  rejectBtnText: { color: "white", fontSize: 14, fontWeight: "700" },
   acceptedCard: {
     backgroundColor: "white",
     borderRadius: 16,

@@ -4,7 +4,6 @@ import {
   StyleSheet,
   ScrollView,
   Alert,
-  ActivityIndicator,
   TouchableOpacity,
 } from "react-native";
 import { Text, Divider } from "react-native-paper";
@@ -16,14 +15,15 @@ import {
   query,
   where,
   onSnapshot,
-  doc,
 } from "firebase/firestore";
 import { useAuth } from "@hooks/useAuth";
-import { getDriverRouteQueries } from "@utils/driverRoutes";
-import { COLORS, FONTS } from "@constants/theme";
-import { formatDistanceToNow, format } from "date-fns";
+import { COLORS } from "@constants/theme";
+import { formatDistanceToNow } from "date-fns";
 import AvatarComponent from "@components/common/Avatar";
 import { getPakistanTodayString } from "@utils/dateHelpers";
+import { formatPhoneNumber } from "@utils/formatters";
+import { StackNavigationProp } from "@react-navigation/stack";
+import { DriverHomeStackParamList } from "@navigation/types";
 
 const getInitials = (name: string): string => {
   if (!name) return "";
@@ -41,37 +41,19 @@ const getVehicleIcon = (type?: string): any => {
   return "car-info";
 };
 
-const formatTime = (time: any) => {
-  if (!time) return "N/A";
-  if (typeof time === "string") {
-    if (/^\d{1,2}:\d{2}/.test(time)) {
-      const [hoursStr, minutesStr] = time.split(':');
-      let hours = parseInt(hoursStr, 10);
-      const ampm = hours >= 12 ? 'PM' : 'AM';
-      hours = hours % 12;
-      hours = hours ? hours : 12;
-      const formattedHours = hours < 10 ? `0${hours}` : hours;
-      return `${formattedHours}:${minutesStr.substring(0, 2)} ${ampm}`;
-    }
-    return time;
-  }
-  if (time.toDate) return format(time.toDate(), "hh:mm a");
-  if (time instanceof Date) return format(time, "hh:mm a");
-  return String(time);
+type DriverProfileScreenProps = {
+  navigation: StackNavigationProp<DriverHomeStackParamList, "DriverProfile">;
 };
 
-export const DriverProfileScreen: React.FC = () => {
+export const DriverProfileScreen: React.FC<DriverProfileScreenProps> = ({ navigation }) => {
   const { currentUser, logout } = useAuth();
   const [totalRides, setTotalRides] = useState(0);
-  const [myRoutes, setMyRoutes] = useState<any[]>([]);
-  const [loadingRoute, setLoadingRoute] = useState(true);
   const [todayRideIds, setTodayRideIds] = useState<string[]>([]);
   const [todayRating, setTodayRating] = useState(0);
+  const [cancelledToday, setCancelledToday] = useState(0);
 
   useEffect(() => {
     if (!currentUser?.uid) return;
-
-    setLoadingRoute(true);
 
     const todayStr = getPakistanTodayString();
     const statsQuery = query(
@@ -111,35 +93,25 @@ export const DriverProfileScreen: React.FC = () => {
       },
     );
 
-    let routeUnsubs: (() => void)[] = [];
-    const queries = getDriverRouteQueries(currentUser);
-    
-    if (queries.length === 0) {
-      setMyRoutes([]);
-      setLoadingRoute(false);
-    } else {
-      const routesMap = new Map<string, any>();
-      queries.forEach((q) => {
-        const unsub = onSnapshot(q, (snapshot) => {
-          snapshot.docChanges().forEach((change) => {
-            if (change.type === 'removed') {
-              routesMap.delete(change.doc.id);
-            } else {
-              routesMap.set(change.doc.id, { id: change.doc.id, ...change.doc.data() });
-            }
-          });
-          setMyRoutes(Array.from(routesMap.values()));
-          setLoadingRoute(false);
-        }, () => {
-          setLoadingRoute(false);
-        });
-        routeUnsubs.push(unsub);
-      });
-    }
+    const cancelledQuery = query(
+      collection(db, COLLECTIONS.RIDES),
+      where("driverId", "==", currentUser.uid),
+      where("status", "==", "cancelled"),
+      where("date", "==", todayStr)
+    );
+    const unsubscribeCancelled = onSnapshot(
+      cancelledQuery,
+      (snap) => {
+        setCancelledToday(snap.size);
+      },
+      () => {
+        // silently handle
+      }
+    );
 
     return () => {
       unsubscribeStats();
-      routeUnsubs.forEach(unsub => unsub());
+      unsubscribeCancelled();
     };
   }, [currentUser?.uid, currentUser?.assignedRouteIds?.join(','), currentUser?.routeId]);
 
@@ -216,7 +188,7 @@ export const DriverProfileScreen: React.FC = () => {
             color="white"
             style={{ opacity: 0.7 }}
           />
-          <Text style={styles.contactText}>{currentUser?.phone}</Text>
+          <Text style={styles.contactText}>{formatPhoneNumber(currentUser?.phone)}</Text>
         </View>
 
         <Text style={styles.memberSince}>Driver since {memberSince}</Text>
@@ -245,6 +217,19 @@ export const DriverProfileScreen: React.FC = () => {
             />
             <Text style={styles.statusValue}>{totalRides}</Text>
             <Text style={styles.statusLabel}>Rides Done</Text>
+          </View>
+
+          <Divider style={styles.statusDivider} />
+
+          {/* Cancelled */}
+          <View style={styles.statusCol}>
+            <MaterialCommunityIcons
+              name="cancel"
+              size={20}
+              color="#DC2626"
+            />
+            <Text style={styles.statusValue}>{cancelledToday}</Text>
+            <Text style={styles.statusLabel}>Cancelled</Text>
           </View>
 
           <Divider style={styles.statusDivider} />
@@ -306,74 +291,15 @@ export const DriverProfileScreen: React.FC = () => {
           </View>
         </View>
 
-        {/* Routes Section */}
-        <View style={[styles.card, { marginTop: 12 }]}>
-          <View style={styles.cardHeader}>
-            <MaterialCommunityIcons
-              name="map-marker-path"
-              size={18}
-              color={COLORS.primary}
-            />
-            <Text style={styles.cardHeaderTitle}>
-              {myRoutes.length > 1 ? "My Routes" : "My Route"}
-            </Text>
-          </View>
-          <View style={styles.cardContent}>
-            {loadingRoute ? (
-              <ActivityIndicator color={COLORS.primary} />
-            ) : myRoutes.length > 0 ? (
-              myRoutes.map((r, index) => (
-                <View key={r.id || index} style={index > 0 ? { marginTop: 16, paddingTop: 16, borderTopWidth: 1, borderTopColor: COLORS.outline } : {}}>
-                  <Text style={styles.routeName}>
-                    {r.routeName || r.name}
-                  </Text>
-                  
-                  {!!r.departureTime && (
-                    <View style={styles.infoRow}>
-                      <Text style={styles.infoLabel}>Departure</Text>
-                      <View style={{ flexDirection: "row", alignItems: "center" }}>
-                        <MaterialCommunityIcons
-                          name="clock-outline"
-                          size={14}
-                          color={COLORS.text}
-                          style={{ marginRight: 4 }}
-                        />
-                        <Text style={styles.infoValue}>
-                          {formatTime(r.departureTime)}
-                        </Text>
-                      </View>
-                    </View>
-                  )}
-
-                  {!!r.returnTime && (
-                    <View style={styles.infoRow}>
-                      <Text style={styles.infoLabel}>Return</Text>
-                      <View style={{ flexDirection: "row", alignItems: "center" }}>
-                        <MaterialCommunityIcons
-                          name="clock-outline"
-                          size={14}
-                          color={COLORS.text}
-                          style={{ marginRight: 4 }}
-                        />
-                        <Text style={styles.infoValue}>
-                          {formatTime(r.returnTime)}
-                        </Text>
-                      </View>
-                    </View>
-                  )}
-                  
-                  {!r.departureTime && !r.returnTime && (
-                    <Text style={[styles.infoValue, { fontStyle: "italic", color: COLORS.textSecondary, marginTop: 4 }]}>
-                      Schedule not set
-                    </Text>
-                  )}
-                </View>
-              ))
-            ) : (
-              <Text style={styles.noRouteText}>No route assigned</Text>
-            )}
-          </View>
-        </View>
+        {/* Edit Profile Button */}
+        <TouchableOpacity
+          style={styles.editBtn}
+          onPress={() => navigation.navigate("DriverEditProfile" as never)}
+          activeOpacity={0.7}
+        >
+          <MaterialCommunityIcons name="account-edit" size={18} color="white" />
+          <Text style={styles.editBtnText}>Edit Profile</Text>
+        </TouchableOpacity>
 
         {/* Logout Button */}
         <TouchableOpacity
@@ -381,7 +307,7 @@ export const DriverProfileScreen: React.FC = () => {
           onPress={handleLogout}
           activeOpacity={0.7}
         >
-          <MaterialCommunityIcons name="logout" size={18} color="#DC2626" />
+          <MaterialCommunityIcons name="logout" size={18} color="white" />
           <Text style={styles.logoutText}>Logout</Text>
         </TouchableOpacity>
       </View>
@@ -524,23 +450,32 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     color: COLORS.text,
   },
-  routeName: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: COLORS.text,
-    marginBottom: 8,
+  editBtn: {
+    marginHorizontal: 16,
+    marginTop: 24,
+    backgroundColor: COLORS.primary,
+    borderRadius: 12,
+    paddingVertical: 14,
+    flexDirection: "row",
+    justifyContent: "center",
+    alignItems: "center",
+    elevation: 2,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.2,
+    shadowRadius: 2,
   },
-  noRouteText: {
-    color: COLORS.textSecondary,
-    fontStyle: "italic",
+  editBtnText: {
+    fontSize: 15,
+    fontWeight: "600",
+    color: "white",
+    marginLeft: 8,
   },
   logoutBtn: {
     marginHorizontal: 16,
-    marginTop: 16,
+    marginTop: 12,
     marginBottom: 32,
-    backgroundColor: "white",
-    borderWidth: 1.5,
-    borderColor: "#FEE2E2",
+    backgroundColor: "#DC2626",
     borderRadius: 12,
     paddingVertical: 14,
     flexDirection: "row",
@@ -550,7 +485,7 @@ const styles = StyleSheet.create({
   logoutText: {
     fontSize: 15,
     fontWeight: "600",
-    color: "#DC2626",
+    color: "white",
     marginLeft: 8,
   },
 });

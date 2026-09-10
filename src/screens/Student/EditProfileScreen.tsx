@@ -17,6 +17,7 @@ import * as ImagePicker from "expo-image-picker";
 import { db } from "@config/firebase";
 import { COLLECTIONS } from "@config/firebaseCollections";
 import { doc, updateDoc } from "firebase/firestore";
+import { getAuth, updatePassword, EmailAuthProvider, reauthenticateWithCredential } from "firebase/auth";
 import { uploadFileToStorage } from "@utils/imageUtils";
 import { useAuth } from "@hooks/useAuth";
 import { COLORS, SPACING, FONTS } from "@constants/theme";
@@ -24,6 +25,7 @@ import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { StackScreenProps } from "@react-navigation/stack";
 import { StudentProfileStackParamList } from "@navigation/types";
 import AvatarComponent from "@components/common/Avatar";
+import { formatPhoneNumber } from "@utils/formatters";
 
 type EditProfileScreenProps = StackScreenProps<
   StudentProfileStackParamList,
@@ -36,9 +38,16 @@ export const EditProfileScreen: React.FC<EditProfileScreenProps> = ({
   const { currentUser, updateUser } = useAuth();
 
   const [fullName, setFullName] = useState(currentUser?.fullName || "");
-  const [phone, setPhone] = useState(currentUser?.phone || "");
+  const [phone, setPhone] = useState(formatPhoneNumber(currentUser?.phone || ""));
+  const [oldPassword, setOldPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [newImageUri, setNewImageUri] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+
+  const isPasswordAttempt = oldPassword.length > 0 || newPassword.length > 0 || confirmPassword.length > 0;
+  const isPasswordIncomplete = isPasswordAttempt && (!oldPassword || !newPassword || !confirmPassword);
+  const saveDisabled = isSaving || isPasswordIncomplete;
 
   const handlePickImage = async () => {
     const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -66,6 +75,27 @@ export const EditProfileScreen: React.FC<EditProfileScreenProps> = ({
 
     setIsSaving(true);
     try {
+      if (isPasswordAttempt) {
+        if (newPassword !== confirmPassword) {
+          Alert.alert("Error", "New passwords do not match.");
+          setIsSaving(false);
+          return;
+        }
+        const auth = getAuth();
+        const user = auth.currentUser;
+        if (user && user.email) {
+          try {
+            const credential = EmailAuthProvider.credential(user.email, oldPassword);
+            await reauthenticateWithCredential(user, credential);
+            await updatePassword(user, newPassword);
+          } catch (error: any) {
+            Alert.alert("Password Update Failed", error.message);
+            setIsSaving(false);
+            return;
+          }
+        }
+      }
+
       let profileImageUrl = currentUser.profileImageUrl;
 
       if (newImageUri) {
@@ -106,17 +136,7 @@ export const EditProfileScreen: React.FC<EditProfileScreenProps> = ({
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
-          {/* ── Floating Back Button ── */}
-          <TouchableOpacity
-            style={styles.backButton}
-            onPress={() => navigation.goBack()}
-          >
-            <MaterialCommunityIcons
-              name="chevron-left"
-              size={28}
-              color={COLORS.text}
-            />
-          </TouchableOpacity>
+
 
           {/* Avatar Picker */}
           <View style={styles.avatarSection}>
@@ -148,10 +168,11 @@ export const EditProfileScreen: React.FC<EditProfileScreenProps> = ({
           <TextInput
             label="Phone Number"
             value={phone}
-            onChangeText={setPhone}
+            onChangeText={(text) => setPhone(formatPhoneNumber(text))}
             mode="outlined"
             style={styles.input}
             keyboardType="phone-pad"
+            maxLength={15}
             outlineColor={COLORS.primary}
             activeOutlineColor={COLORS.primary}
           />
@@ -180,10 +201,43 @@ export const EditProfileScreen: React.FC<EditProfileScreenProps> = ({
             outlineColor={COLORS.primary}
           />
 
+          <TextInput
+            label="Old Password"
+            value={oldPassword}
+            onChangeText={setOldPassword}
+            mode="outlined"
+            style={styles.input}
+            secureTextEntry={true}
+            outlineColor={COLORS.primary}
+            activeOutlineColor={COLORS.primary}
+          />
+
+          <TextInput
+            label="New Password"
+            value={newPassword}
+            onChangeText={setNewPassword}
+            mode="outlined"
+            style={styles.input}
+            secureTextEntry={true}
+            outlineColor={COLORS.primary}
+            activeOutlineColor={COLORS.primary}
+          />
+
+          <TextInput
+            label="Confirm New Password"
+            value={confirmPassword}
+            onChangeText={setConfirmPassword}
+            mode="outlined"
+            style={styles.input}
+            secureTextEntry={true}
+            outlineColor={COLORS.primary}
+            activeOutlineColor={COLORS.primary}
+          />
+
           <TouchableOpacity
-            style={[styles.saveBtn, isSaving && styles.saveBtnDisabled]}
+            style={[styles.saveBtn, saveDisabled && styles.saveBtnDisabled]}
             onPress={handleSave}
-            disabled={isSaving}
+            disabled={saveDisabled}
             activeOpacity={0.85}
           >
             {isSaving ? (
@@ -201,20 +255,7 @@ export const EditProfileScreen: React.FC<EditProfileScreenProps> = ({
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.background },
   content: { padding: SPACING.md, paddingTop: 60, paddingBottom: 10 },
-  backButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: "white",
-    justifyContent: "center",
-    alignItems: "center",
-    marginBottom: 20,
-    elevation: 2,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.1,
-    shadowRadius: 2,
-  },
+
   avatarSection: {
     alignItems: "center",
     marginBottom: SPACING.xl,

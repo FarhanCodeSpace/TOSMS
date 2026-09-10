@@ -137,6 +137,14 @@ const DriverAvailabilityScreen: React.FC<DriverAvailabilityScreenProps> = ({
       onPress={Keyboard.dismiss}
       accessible={false}
     >
+      <View style={styles.bannerContainer}>
+        <MaterialCommunityIcons name="calendar-clock" size={28} color="#ffffff" />
+        <View style={styles.bannerTextContainer}>
+          <Text style={styles.bannerSubtitle}>Tomorrow's Availability</Text>
+          <Text style={styles.bannerDate}>{tomorrowDisplay}</Text>
+        </View>
+      </View>
+
       <KeyboardAwareScrollView
         enableOnAndroid={true}
         extraHeight={120}
@@ -146,30 +154,6 @@ const DriverAvailabilityScreen: React.FC<DriverAvailabilityScreenProps> = ({
         viewIsInsideTabBar={true}
         enableAutomaticScroll={true}
       >
-        {/* ── Back Button ── */}
-        <TouchableOpacity
-          style={styles.backButton}
-          onPress={() => navigation.goBack()}
-        >
-          <MaterialCommunityIcons
-            name="chevron-left"
-            size={28}
-            color={COLORS.text}
-          />
-        </TouchableOpacity>
-
-        {/* ── Date Card ── */}
-        <View style={styles.dateCard}>
-          <MaterialCommunityIcons
-            name="calendar-clock"
-            size={24}
-            color="white"
-          />
-          <View style={styles.dateTextContainer}>
-            <Text style={styles.dateLabel}>Tomorrow's Availability</Text>
-            <Text style={styles.dateValue}>{tomorrowDisplay}</Text>
-          </View>
-        </View>
 
         <Text style={styles.sectionTitle}>Are you available for routes?</Text>
 
@@ -180,7 +164,7 @@ const DriverAvailabilityScreen: React.FC<DriverAvailabilityScreenProps> = ({
               styles.choiceCard,
               isAvailable === true && styles.choiceCardSelectedAvailable,
             ]}
-            onPress={() => setIsAvailable(true)}
+            onPress={() => setIsAvailable((prev: any) => prev === true ? null : true)}
           >
             <MaterialCommunityIcons
               name={
@@ -189,14 +173,19 @@ const DriverAvailabilityScreen: React.FC<DriverAvailabilityScreenProps> = ({
               size={32}
               color={isAvailable === true ? "#16A34A" : COLORS.textSecondary}
             />
-            <Text
-              style={[
-                styles.choiceText,
-                isAvailable === true && styles.choiceTextSelectedAvailable,
-              ]}
-            >
-              Available
-            </Text>
+            <View style={styles.choiceTextContainer}>
+              <Text
+                style={[
+                  styles.choiceText,
+                  isAvailable === true && styles.choiceTextSelectedAvailable,
+                ]}
+              >
+                Available
+              </Text>
+              <Text style={styles.choiceSub}>
+                I will be using transport tomorrow
+              </Text>
+            </View>
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -204,7 +193,7 @@ const DriverAvailabilityScreen: React.FC<DriverAvailabilityScreenProps> = ({
               styles.choiceCard,
               isAvailable === false && styles.choiceCardSelectedUnavailable,
             ]}
-            onPress={() => setIsAvailable(false)}
+            onPress={() => setIsAvailable((prev: any) => prev === false ? null : false)}
           >
             <MaterialCommunityIcons
               name={
@@ -213,14 +202,19 @@ const DriverAvailabilityScreen: React.FC<DriverAvailabilityScreenProps> = ({
               size={32}
               color={isAvailable === false ? "#DC2626" : COLORS.textSecondary}
             />
-            <Text
-              style={[
-                styles.choiceText,
-                isAvailable === false && styles.choiceTextSelectedUnavailable,
-              ]}
-            >
-              Not Available
-            </Text>
+            <View style={styles.choiceTextContainer}>
+              <Text
+                style={[
+                  styles.choiceText,
+                  isAvailable === false && styles.choiceTextSelectedUnavailable,
+                ]}
+              >
+                Not Available
+              </Text>
+              <Text style={styles.choiceSub}>
+                I won't need transport tomorrow
+              </Text>
+            </View>
           </TouchableOpacity>
         </View>
 
@@ -295,6 +289,29 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: "#F9FAFB",
   },
+  bannerContainer: {
+    backgroundColor: '#1e3a5f',
+    paddingBottom: 20,
+    paddingTop: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: '100%',
+  },
+  bannerTextContainer: {
+    marginLeft: 15,
+    flexDirection: 'column',
+  },
+  bannerSubtitle: {
+    color: '#ffffff',
+    fontSize: 14,
+  },
+  bannerDate: {
+    color: '#ffffff',
+    fontSize: 18,
+    fontWeight: 'bold',
+    marginTop: -2,
+  },
   scrollContent: {
     padding: 20,
     paddingTop: 10,
@@ -354,15 +371,16 @@ const styles = StyleSheet.create({
     paddingLeft: 4,
   },
   selectionContainer: {
-    flexDirection: "row",
-    gap: 12,
+    flexDirection: 'column',
     marginBottom: 20,
   },
   choiceCard: {
-    flex: 1,
+    width: '100%',
+    marginBottom: 15,
     backgroundColor: "white",
     borderRadius: 16,
     padding: 20,
+    flexDirection: 'row',
     alignItems: "center",
     borderWidth: 2,
     borderColor: "#F3F4F6",
@@ -380,11 +398,19 @@ const styles = StyleSheet.create({
     borderColor: "#DC2626",
     backgroundColor: "#FFF5F5",
   },
+  choiceTextContainer: {
+    marginLeft: 15,
+    flex: 1,
+  },
   choiceText: {
-    marginTop: 10,
-    fontSize: 14,
-    fontWeight: "500",
+    fontSize: 16,
+    fontWeight: "600",
+    color: "#374151",
+  },
+  choiceSub: {
+    fontSize: 12,
     color: "#6B7280",
+    marginTop: 2,
   },
   choiceTextSelectedAvailable: {
     color: "#16A34A",

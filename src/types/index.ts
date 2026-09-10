@@ -151,6 +151,8 @@ export interface Challan {
  */
 export interface Ride {
   rideId: string;
+  source?: string;
+  earlyRideRequestId?: string;
   routeId?: string;
   driverId: string;
   driverName: string;

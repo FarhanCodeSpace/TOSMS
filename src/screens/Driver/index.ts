@@ -8,6 +8,7 @@ import DriverAvailabilityScreen from "./DriverAvailabilityScreen";
 import DriverMyRouteScreen from "./DriverMyRouteScreen";
 import TodayStudentsScreen from "./TodayStudentsScreen";
 import DriverQuickRideScreen from "./QuickRideScreen";
+import DriverEditProfileScreen from "./DriverEditProfileScreen";
 
 export {
     DriverHomeScreen,
@@ -19,5 +20,6 @@ export {
     DriverAvailabilityScreen,
     DriverMyRouteScreen,
     TodayStudentsScreen,
-    DriverQuickRideScreen
+    DriverQuickRideScreen,
+    DriverEditProfileScreen
 };

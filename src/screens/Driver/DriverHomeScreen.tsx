@@ -7,6 +7,7 @@ import {
   ActivityIndicator,
   Animated,
   Easing,
+  Modal,
 } from "react-native";
 import { Text, Avatar } from "react-native-paper";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
@@ -29,15 +30,46 @@ import { useFocusEffect } from "@react-navigation/native";
 import {
   getPakistanTodayString,
   getPakistanTomorrowString,
+  getPakistanDateString,
 } from "@utils/dateHelpers";
 import { getDriverRouteQueries } from "@utils/driverRoutes";
-import { format } from "date-fns";
-import { Route, Ride } from "@types";
+import { format, addDays } from "date-fns";
+import { Route, Ride, RideStop, User } from "@types";
 import { StackNavigationProp } from "@react-navigation/stack";
 import { DriverHomeStackParamList } from "@navigation/types";
 
 type DriverHomeScreenProps = {
   navigation: StackNavigationProp<DriverHomeStackParamList, "DriverHome">;
+};
+
+const renderStopsTimeline = (stops?: RideStop[]) => {
+  if (!stops || stops.length === 0) return null;
+  
+  return (
+    <View style={styles.horizontalTimelineContainer}>
+      {stops.map((stop, index) => {
+        const isFirst = index === 0;
+        const isLast = index === stops.length - 1;
+        
+        let dotColor = '#cbd5e1'; // grey
+        if (isFirst) dotColor = '#3b82f6'; // blue
+        else if (isLast) dotColor = '#22c55e'; // green
+
+        return (
+          <View key={index} style={styles.timelineNodeWrapper}>
+            <View style={styles.timelineDotRow}>
+              <View style={[styles.timelineHalfLine, { backgroundColor: isFirst ? 'transparent' : '#cbd5e1' }]} />
+              <View style={[styles.timelineDot, { backgroundColor: dotColor }]} />
+              <View style={[styles.timelineHalfLine, { backgroundColor: isLast ? 'transparent' : '#cbd5e1' }]} />
+            </View>
+            <Text style={styles.timelineStopText} numberOfLines={2}>
+              {stop.stopName || "Stop"}
+            </Text>
+          </View>
+        );
+      })}
+    </View>
+  );
 };
 
 const DriverHomeScreen: React.FC<DriverHomeScreenProps> = ({ navigation }) => {
@@ -69,16 +101,29 @@ const DriverHomeScreen: React.FC<DriverHomeScreenProps> = ({ navigation }) => {
 
   const [myRoutes, setMyRoutes] = useState<(Route & { routeId: string })[]>([]);
   const [driverAvailabilityDoc, setDriverAvailabilityDoc] = useState<any>(null);
+  const [weekAvailability, setWeekAvailability] = useState<Record<string, any>>({});
   const [todayRides, setTodayRides] = useState<
     (Ride & { rideId: string })[]
   >([]);
+  const [waitingEarlyRequests, setWaitingEarlyRequests] = useState<any[]>([]);
+  const [totalEarlyRequestsSize, setTotalEarlyRequestsSize] = useState(0);
   const [todayAvailableCount, setTodayAvailableCount] = useState(0);
   const [todayBoardedCount, setTodayBoardedCount] = useState(0);
   const [routeAvailableCounts, setRouteAvailableCounts] = useState<Record<string, number>>({});
   const [rideLoading, setRideLoading] = useState(true);
   const [routeLoading, setRouteLoading] = useState(true);
+  const [loadingAction, setLoadingAction] = useState<'start' | 'resume' | null>(null);
+
+  const [currentTime, setCurrentTime] = useState(new Date());
+  useEffect(() => {
+    const timerId = setInterval(() => {
+      setCurrentTime(new Date());
+    }, 1000);
+    return () => clearInterval(timerId);
+  }, []);
 
   const [pulseAnim] = useState(new Animated.Value(1));
+  const [spinAnim] = useState(new Animated.Value(0));
 
   // FIX 1: Greeting based on Pakistan Time
   const getGreeting = () => {
@@ -125,6 +170,36 @@ const DriverHomeScreen: React.FC<DriverHomeScreenProps> = ({ navigation }) => {
       );
       cleanups.push(unsubAvail);
 
+      // Week Availability Listener
+      const next7Days = Array.from({ length: 7 }, (_, i) => {
+        const d = new Date(
+          new Date(getPakistanTodayString() + "T00:00:00").getTime() +
+          i * 24 * 60 * 60 * 1000,
+        );
+        return d.toISOString().split("T")[0];
+      });
+      const weekQuery = query(
+        collection(db, COLLECTIONS.AVAILABILITY),
+        where("userId", "==", currentUser.uid),
+        where("date", "in", next7Days),
+      );
+      const unsubWeek = onSnapshot(
+        weekQuery,
+        (snapshot) => {
+          if (!auth.currentUser) return;
+          const availMap: Record<string, any> = {};
+          snapshot.forEach((d) => {
+            availMap[d.data().date] = d.data();
+          });
+          setWeekAvailability(availMap);
+        },
+        (error: any) => {
+          if (error.code === "permission-denied") return;
+          console.error("Week availability listener error:", error);
+        },
+      );
+      cleanups.push(unsubWeek);
+
       const fetchRouteAndRides = async () => {
         try {
           if (!auth.currentUser) return;
@@ -142,9 +217,9 @@ const DriverHomeScreen: React.FC<DriverHomeScreenProps> = ({ navigation }) => {
 
           // Function to cleanup map resources
           const cleanupMaps = () => {
-             routeSubscriptions.forEach(fn => fn());
-             studentSubscriptions.forEach(fn => fn());
-             ridesSubscriptions.forEach(fn => fn());
+            routeSubscriptions.forEach(fn => fn());
+            studentSubscriptions.forEach(fn => fn());
+            ridesSubscriptions.forEach(fn => fn());
           };
           currentRouteRelatedCleanups.push(cleanupMaps);
 
@@ -156,10 +231,10 @@ const DriverHomeScreen: React.FC<DriverHomeScreenProps> = ({ navigation }) => {
             routesMap.forEach((r, routeId) => {
               let routeAvail = 0;
               r.studentIds?.forEach(sid => {
-                 if (activeStudentIds.has(sid)) {
-                    const data = studentAvailabilityMap.get(sid);
-                    if (data?.isAvailable) routeAvail++;
-                 }
+                if (activeStudentIds.has(sid)) {
+                  const data = studentAvailabilityMap.get(sid);
+                  if (data?.isAvailable) routeAvail++;
+                }
               });
               countsPerRoute[routeId] = routeAvail;
             });
@@ -170,14 +245,18 @@ const DriverHomeScreen: React.FC<DriverHomeScreenProps> = ({ navigation }) => {
                 if (data.boarded) boarded++;
               }
             });
-            
+
             setRouteAvailableCounts(countsPerRoute);
             setTodayAvailableCount(available);
             setTodayBoardedCount(boarded);
           };
 
           const updateRidesArray = () => {
-            let rides = Array.from(ridesMap.values()).filter(r => activeRouteIds.has(r.routeId || ""));
+            let rides = Array.from(ridesMap.values()).filter(r => 
+              activeRouteIds.has(r.routeId || "") || 
+              (r as any).source === "earlyRideSharing" || 
+              !!(r as any).earlyRideRequestId
+            );
             rides.sort((a, b) => {
               const priority: any = { active: 3, scheduled: 2, completed: 1 };
               const pA = priority[a.status] || 0;
@@ -202,7 +281,7 @@ const DriverHomeScreen: React.FC<DriverHomeScreenProps> = ({ navigation }) => {
                 }
               }
             });
-            
+
             const todayStr = getPakistanTodayString();
             newStudentIds.forEach(sid => {
               if (!activeStudentIds.has(sid)) {
@@ -232,7 +311,7 @@ const DriverHomeScreen: React.FC<DriverHomeScreenProps> = ({ navigation }) => {
           const syncRidesListeners = () => {
             const currentIds = Array.from(routesMap.keys());
             const todayStr = getPakistanTodayString();
-            
+
             currentIds.forEach(routeId => {
               if (!ridesSubscriptions.has(routeId)) {
                 activeRouteIds.add(routeId);
@@ -243,7 +322,7 @@ const DriverHomeScreen: React.FC<DriverHomeScreenProps> = ({ navigation }) => {
                 );
                 const unsubRides = onSnapshot(ridesQuery, (snapshot) => {
                   if (!auth.currentUser) return;
-                  
+
                   Array.from(ridesMap.values()).forEach(r => {
                     if (r.routeId === routeId) {
                       ridesMap.delete(r.rideId);
@@ -252,10 +331,9 @@ const DriverHomeScreen: React.FC<DriverHomeScreenProps> = ({ navigation }) => {
 
                   snapshot.forEach((d) => {
                     const rData = d.data() as Ride & { date?: string; source?: string; earlyRideRequestId?: string };
-                    if (rData.source === "earlyRideSharing" || rData.earlyRideRequestId) return;
                     const rDateKey = rData.date || rData.departureTime?.split('T')[0] || (rData as any).createdAt?.split('T')[0];
                     if (rDateKey && rDateKey !== todayStr) return;
-                    
+
                     if (
                       rData.driverId !== auth.currentUser?.uid &&
                       (rData as any).assignedDriverId !== auth.currentUser?.uid
@@ -278,8 +356,94 @@ const DriverHomeScreen: React.FC<DriverHomeScreenProps> = ({ navigation }) => {
               }
             });
 
+            // Explicitly fetch early rides for the driver
+            if (!ridesSubscriptions.has("earlyRides")) {
+              const earlyRidesQuery = query(
+                collection(db, COLLECTIONS.RIDES),
+                where("driverId", "==", auth.currentUser?.uid),
+                where("status", "in", ["scheduled", "active", "completed"])
+              );
+              const unsubEarly = onSnapshot(earlyRidesQuery, (snapshot) => {
+                if (!auth.currentUser) return;
+                
+                snapshot.docChanges().forEach((change) => {
+                  const d = change.doc;
+                  const rData = d.data() as Ride & { date?: string; source?: string; earlyRideRequestId?: string };
+                  if (rData.source !== "earlyRideSharing" && !rData.earlyRideRequestId) return;
+                  
+                  if (change.type === 'removed') {
+                    ridesMap.delete(d.id);
+                  } else {
+                    const rDateKey = rData.date || rData.departureTime?.split('T')[0] || (rData as any).createdAt?.split('T')[0];
+                    if (rDateKey && rDateKey !== todayStr) return;
+                    
+                    if (rData.status === "completed" && rData.driverSummaryViewed) {
+                      ridesMap.delete(d.id);
+                      return;
+                    }
+                    
+                    ridesMap.set(d.id, { ...rData, rideId: d.id } as Ride & { rideId: string });
+                  }
+                });
+                updateRidesArray();
+              }, (err: any) => {
+                if (err.code === "permission-denied") return;
+                console.error("Early Ride listener error:", err);
+              });
+              ridesSubscriptions.set("earlyRides", unsubEarly);
+            }
+
+            // Fetch Waiting Early Ride Requests assigned to this driver
+            if (!ridesSubscriptions.has("waitingReqs")) {
+              const waitingReqQuery = query(
+                collection(db, COLLECTIONS.EARLY_RIDE_REQUESTS)
+              );
+              const unsubWaiting = onSnapshot(waitingReqQuery, (snapshot) => {
+                if (!auth.currentUser) return;
+                setTotalEarlyRequestsSize(snapshot.docs.length);
+
+                const todayString = getPakistanTodayString();
+                const driver = currentUser as User & { assignedRouteIds?: string[], routeId?: string };
+                const currentDriverId = driver?.uid;
+                const driverRouteIds = driver?.assignedRouteIds || (driver?.routeId ? [driver.routeId] : []);
+                const validEarlyRides: any[] = [];
+
+                snapshot.docs.forEach((doc) => {
+                  const ride = doc.data();
+                  const rideId = doc.id;
+
+                  // A. Date Check (CRITICAL: Adjust ride.date to match your DB schema property name)
+                  const rideDate = ride.createdAt?.toDate ? ride.createdAt.toDate() : new Date();
+                  const isToday = getPakistanDateString(rideDate) === todayString; 
+
+                  // B. Status Check
+                  const isWaitingState = ride.status === 'waiting' || ride.status === 'requested';
+                  const isAcceptedByMe = (ride.status !== 'waiting' && ride.status !== 'requested') && ride.acceptedDriverId === currentDriverId;
+                  const isNotCancelled = ride.status !== 'cancelled' && ride.status !== 'rejected';
+
+                  // C. Route Check
+                  const routeId = ride.routeId || ride.route;
+                  const belongsToMyRoute = driverRouteIds && driverRouteIds.includes(routeId);
+
+                  if (isNotCancelled) {
+                    if ((isWaitingState && belongsToMyRoute) || isAcceptedByMe) {
+                       // If date checking is tricky due to timestamps, log it out, but try to enforce isToday
+                       if (isToday) {
+                         validEarlyRides.push({ id: rideId, ...ride });
+                       }
+                    }
+                  }
+                });
+
+                setWaitingEarlyRequests(validEarlyRides);
+              }, (err: any) => {
+                console.error("Waiting reqs listener error:", err);
+              });
+              ridesSubscriptions.set("waitingReqs", unsubWaiting);
+            }
+
             ridesSubscriptions.forEach((unsub, routeId) => {
-              if (!routesMap.has(routeId)) {
+              if (routeId !== "earlyRides" && routeId !== "waitingReqs" && !routesMap.has(routeId)) {
                 unsub();
                 ridesSubscriptions.delete(routeId);
                 activeRouteIds.delete(routeId);
@@ -288,12 +452,12 @@ const DriverHomeScreen: React.FC<DriverHomeScreenProps> = ({ navigation }) => {
                 });
               }
             });
-            
+
             updateRidesArray();
           };
 
           const queries = getDriverRouteQueries(currentUser);
-          
+
           if (queries.length === 0) {
             setMyRoutes([]);
             setTodayAvailableCount(0);
@@ -303,11 +467,11 @@ const DriverHomeScreen: React.FC<DriverHomeScreenProps> = ({ navigation }) => {
             setTodayRides([]);
             return;
           }
-          
+
           queries.forEach((q, index) => {
             const unsub = onSnapshot(q, (snapshot) => {
               if (!auth.currentUser) return;
-              
+
               snapshot.docChanges().forEach(change => {
                 if (change.type === 'removed') {
                   routesMap.delete(change.doc.id);
@@ -315,20 +479,20 @@ const DriverHomeScreen: React.FC<DriverHomeScreenProps> = ({ navigation }) => {
                   routesMap.set(change.doc.id, { routeId: change.doc.id, ...change.doc.data() } as Route & { routeId: string });
                 }
               });
-              
+
               const routesArray = Array.from(routesMap.values());
               setMyRoutes(routesArray);
               setRouteLoading(false);
-              
+
               if (routesArray.length === 0) {
                 setRideLoading(false);
               }
-              
+
               const allRouteStudentIds: string[] = [];
               routesArray.forEach(r => {
                 if (r.studentIds) allRouteStudentIds.push(...r.studentIds);
               });
-              
+
               syncStudentListeners(allRouteStudentIds);
               syncRidesListeners();
             }, (error: any) => {
@@ -374,10 +538,25 @@ const DriverHomeScreen: React.FC<DriverHomeScreenProps> = ({ navigation }) => {
           }),
         ]),
       ).start();
+
+      Animated.loop(
+        Animated.timing(spinAnim, {
+          toValue: 1,
+          duration: 2000,
+          easing: Easing.linear,
+          useNativeDriver: true,
+        }),
+      ).start();
     } else {
       pulseAnim.setValue(1);
+      spinAnim.setValue(0);
     }
   }, [todayRides]);
+
+  const spin = spinAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: ["0deg", "360deg"],
+  });
 
   const getInitials = (name: string) => {
     return (
@@ -390,28 +569,35 @@ const DriverHomeScreen: React.FC<DriverHomeScreenProps> = ({ navigation }) => {
     );
   };
 
-  const goToActiveRideTab = (rideId: string, routeId: string) => {
-    // Switch to the dedicated "Active" tab (ActiveRideTab) instead of pushing
-    // a separate page on top of Home, consistent with the My Route card.
+  const goToActiveRideTab = (rideId: string, routeId: string, ride?: any) => {
     (navigation as any).navigate("ActiveRideTab", {
       screen: "ActiveRide",
-      params: { rideId, routeId },
+      params: { rideId, routeId, ride },
     });
   };
 
-  const handleStartRide = async (rideId: string, routeId: string) => {
+  const handleStartRide = async (rideId: string, routeId: string, ride: any) => {
     try {
+      setLoadingAction('start');
       await updateDoc(doc(db, COLLECTIONS.RIDES, rideId), {
         status: "active",
       });
-      goToActiveRideTab(rideId, routeId);
+      setTimeout(() => {
+        setLoadingAction(null);
+        goToActiveRideTab(rideId, routeId, ride);
+      }, 600);
     } catch (error) {
       console.error("Error starting ride:", error);
+      setLoadingAction(null);
     }
   };
 
-  const handleResumeRide = (rideId: string, routeId: string) => {
-    goToActiveRideTab(rideId, routeId);
+  const handleResumeRide = (rideId: string, routeId: string, ride: any) => {
+    setLoadingAction('resume');
+    setTimeout(() => {
+      setLoadingAction(null);
+      goToActiveRideTab(rideId, routeId, ride);
+    }, 600);
   };
 
   const uniqueStudents = new Set<string>();
@@ -419,7 +605,7 @@ const DriverHomeScreen: React.FC<DriverHomeScreenProps> = ({ navigation }) => {
     r.studentIds?.forEach(id => uniqueStudents.add(id));
   });
   const totalStudents = uniqueStudents.size;
-  const currentTimeStr = format(new Date(), "h:mm a");
+  const currentTimeStr = format(currentTime, "h:mm a");
   const todayDateFormatted = format(new Date(), "EEEE, MMMM d");
 
   if (routeLoading) {
@@ -429,6 +615,55 @@ const DriverHomeScreen: React.FC<DriverHomeScreenProps> = ({ navigation }) => {
       </View>
     );
   }
+
+  if (loadingAction) {
+    return (
+      <View style={{ flex: 1, backgroundColor: '#ffffff', justifyContent: 'center', alignItems: 'center' }}>
+        <MaterialCommunityIcons name="bus-clock" size={64} color="#9ca3af" />
+        <Text style={{ marginTop: 20, fontSize: 16, color: '#6b7280' }}>
+          {loadingAction === 'resume' ? 'Connecting to ride...' : 'Loading a ride...'}
+        </Text>
+      </View>
+    );
+  }
+
+  // 1. Count Normal Rides for this driver
+  const normalRides = todayRides.filter(r => r.source !== "earlyRideSharing" && !r.earlyRideRequestId);
+  const currentDriverId = currentUser?.uid;
+  const normalRidesCount = normalRides?.filter(ride => ride.driverId === currentDriverId).length || 0;
+
+  // Build driverRouteIds and earlyRides array to match the requested calculation
+  const driverRouteIds = currentUser?.assignedRouteIds || (currentUser?.routeId ? [currentUser.routeId] : []);
+  const earlyRides = [
+    ...waitingEarlyRequests.map(req => ({
+      status: req.status,
+      routeId: req.routeId || req.route,
+      driverId: req.acceptedDriverId,
+    })),
+    ...todayRides.filter(r => r.source === "earlyRideSharing" || r.earlyRideRequestId).map(r => ({
+      status: r.status,
+      routeId: r.routeId,
+      driverId: r.driverId,
+    }))
+  ];
+
+  // 2. Count Early Rides based on strict business logic
+  const earlyRidesCount = earlyRides?.filter(ride => {
+    // Ignore if cancelled or rejected completely
+    if (ride.status === 'cancelled' || ride.status === 'rejected') return false;
+
+    // Rule A: If waiting, count it for ALL drivers assigned to this route
+    const isWaiting = (ride.status === 'waiting' || ride.status === 'requested');
+    const belongsToMyRoute = driverRouteIds && driverRouteIds.includes(ride.routeId);
+
+    // Rule B: If accepted/active/completed, count it ONLY for the driver who accepted it
+    const isAcceptedByMe = (ride.status !== 'waiting' && ride.status !== 'requested') && ride.driverId === currentDriverId;
+
+    return (isWaiting && belongsToMyRoute) || isAcceptedByMe;
+  }).length || 0;
+
+  // 3. Final Total
+  const finalRidesTodayCount = normalRidesCount + earlyRidesCount;
 
   return (
     <View style={styles.container}>
@@ -499,7 +734,7 @@ const DriverHomeScreen: React.FC<DriverHomeScreenProps> = ({ navigation }) => {
               color={COLORS.accent}
             />
             <Text style={[styles.summaryNumber, { color: COLORS.accent }]}>
-              {todayRides.length}
+              {finalRidesTodayCount}
             </Text>
             <Text style={styles.summaryLabel}>Rides Today</Text>
           </View>
@@ -610,12 +845,97 @@ const DriverHomeScreen: React.FC<DriverHomeScreenProps> = ({ navigation }) => {
           </TouchableOpacity>
         </View>
 
+        {/* ── Upcoming Availability Section ── */}
+        <View style={styles.sectionHeader}>
+          <Text style={[styles.sectionTitle, { fontWeight: 'bold' }]}>This Week</Text>
+          <Text style={styles.currentTimeText}>{currentTimeStr}</Text>
+        </View>
+        <View style={styles.sectionContent}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.chipsRow}
+          >
+            {Array.from({ length: 7 }, (_, i) => {
+              const date = addDays(new Date(), i);
+              const dateStr = format(date, "yyyy-MM-dd");
+              const dayName = format(date, "EEE");
+              const dayNum = format(date, "d");
+              
+              const avail = weekAvailability[dateStr];
+              const isToday = getPakistanTodayString() === dateStr;
+              let statusColor = "#9CA3AF";
+              if (avail?.isAvailable === true) statusColor = "#16A34A";
+              else if (avail?.isAvailable === false) statusColor = "#DC2626";
+              else {
+                const tomorrowStr = format(addDays(new Date(), 1), "yyyy-MM-dd");
+                if (dateStr === tomorrowStr) statusColor = COLORS.primary;
+                else if (isToday) statusColor = "#9CA3AF";
+                else statusColor = "black";
+              }
+
+              let cardBackgroundColor = '#ffffff';
+              if (statusColor === "#16A34A") cardBackgroundColor = 'rgba(22, 163, 74, 0.1)';
+              else if (statusColor === "#DC2626") cardBackgroundColor = 'rgba(220, 38, 38, 0.1)';
+              else if (statusColor === COLORS.primary) cardBackgroundColor = '#eff6ff';
+              else if (statusColor === "#9CA3AF") cardBackgroundColor = '#f3f4f6';
+              else if (statusColor === "black") cardBackgroundColor = '#ffffff';
+              
+              const cardBorderWidth = 1.5;
+
+              return (
+                <View
+                  key={i}
+                  style={[
+                    styles.dayChip,
+                    {
+                      borderColor: statusColor,
+                      backgroundColor: cardBackgroundColor,
+                      borderWidth: cardBorderWidth,
+                    },
+                  ]}
+                >
+                  <Text style={[styles.dayLabel, { color: 'black' }]}>{dayName}</Text>
+                  <Text
+                    style={[
+                      styles.dayNum,
+                      { color: 'black' }
+                    ]}
+                  >
+                    {dayNum}
+                  </Text>
+                </View>
+              );
+            })}
+          </ScrollView>
+        </View>
+
+        {/* ── My Routes Section ── */}
+        {myRoutes.length > 0 && (
+          <>
+            <View style={styles.sectionHeader}>
+              <Text style={styles.sectionTitle}>
+                {myRoutes.length > 1 ? "My Routes" : "My Route"}
+              </Text>
+            </View>
+            <View style={styles.sectionContent}>
+              {myRoutes.map((route, index) => (
+                <View key={route.routeId} style={[styles.routeCard, { marginBottom: 16 }]}>
+                  <View style={styles.routeCardHeader}>
+                    <MaterialCommunityIcons name="bus-side" size={20} color={COLORS.primary} />
+                    <Text style={styles.routeCardTitle}>{route.routeName || "Route"}</Text>
+                  </View>
+                  <View style={styles.routeCardDivider} />
+                  {renderStopsTimeline(route.stops)}
+                </View>
+              ))}
+            </View>
+          </>
+        )}
+
         {/* ── Today's Rides Section ── */}
         <View style={styles.sectionHeader}>
           <Text style={styles.sectionTitle}>Today's Rides</Text>
-          {todayRides.length > 0 && (
-            <Text style={styles.currentTimeText}>{currentTimeStr}</Text>
-          )}
         </View>
         <View style={styles.sectionContent}>
           {rideLoading ? (
@@ -648,10 +968,10 @@ const DriverHomeScreen: React.FC<DriverHomeScreenProps> = ({ navigation }) => {
                         {ride.departureTime && ride.returnTime
                           ? `Dep: ${formatRideTime(ride.departureTime)} • Ret: ${formatRideTime(ride.returnTime)}`
                           : ride.departureTime
-                          ? `Departure: ${formatRideTime(ride.departureTime)}`
-                          : ride.returnTime
-                          ? `Return: ${formatRideTime(ride.returnTime)}`
-                          : "Time TBD"}
+                            ? `Departure: ${formatRideTime(ride.departureTime)}`
+                            : ride.returnTime
+                              ? `Return: ${formatRideTime(ride.returnTime)}`
+                              : "Time TBD"}
                       </Text>
                       <View style={styles.flexSpacer} />
                       <MaterialCommunityIcons
@@ -663,9 +983,12 @@ const DriverHomeScreen: React.FC<DriverHomeScreenProps> = ({ navigation }) => {
                         {routeAvailableCounts[ride.routeId || ""] || 0} Available
                       </Text>
                     </View>
+                    
+                    {renderStopsTimeline(ride.stops?.length ? ride.stops : myRoutes.find(r => r.routeId === ride.routeId)?.stops)}
+
                     <TouchableOpacity
                       style={styles.actionBtnPrimary}
-                      onPress={() => handleStartRide(ride.rideId, ride.routeId || "")}
+                      onPress={() => handleStartRide(ride.rideId, ride.routeId || "", ride)}
                     >
                       <MaterialCommunityIcons
                         name="play-circle"
@@ -694,11 +1017,21 @@ const DriverHomeScreen: React.FC<DriverHomeScreenProps> = ({ navigation }) => {
                     <Text style={styles.rideInProgressText}>
                       Ride in progress since {formatRideTime(ride.departureTime)}
                     </Text>
+
+                    {renderStopsTimeline(ride.stops?.length ? ride.stops : myRoutes.find(r => r.routeId === ride.routeId)?.stops)}
+
                     <TouchableOpacity
                       style={styles.actionBtnGreen}
-                      onPress={() => handleResumeRide(ride.rideId, ride.routeId || "")}
+                      onPress={() => handleResumeRide(ride.rideId, ride.routeId || "", ride)}
                     >
-                      <Text style={styles.actionBtnText}>Resume Ride</Text>
+                      <Animated.View style={{ transform: [{ rotate: spin }] }}>
+                        <MaterialCommunityIcons
+                          name="navigation"
+                          size={16}
+                          color="white"
+                        />
+                      </Animated.View>
+                      <Text style={styles.actionBtnText}>Track Now</Text>
                     </TouchableOpacity>
                   </View>
                 );
@@ -724,6 +1057,9 @@ const DriverHomeScreen: React.FC<DriverHomeScreenProps> = ({ navigation }) => {
                         Ride completed
                       </Text>
                     </View>
+
+                    {renderStopsTimeline(ride.stops?.length ? ride.stops : myRoutes.find(r => r.routeId === ride.routeId)?.stops)}
+                    
                     <View style={{ height: 8 }} />
                   </View>
                 );
@@ -887,7 +1223,7 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     padding: 16,
     paddingLeft: 22,
-    marginBottom: 4,
+    marginBottom: 16,
     shadowColor: "#000",
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.1,
@@ -901,7 +1237,7 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     padding: 16,
     paddingLeft: 22,
-    marginBottom: 4,
+    marginBottom: 16,
     shadowColor: "#000",
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.1,
@@ -915,7 +1251,7 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     padding: 16,
     paddingLeft: 22,
-    marginBottom: 4,
+    marginBottom: 16,
     shadowColor: "#000",
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.1,
@@ -1134,6 +1470,106 @@ const styles = StyleSheet.create({
     color: "#6B7280",
     fontSize: 14,
     fontWeight: "700",
+  },
+  horizontalTimelineContainer: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    marginTop: 16,
+    marginBottom: 12,
+  },
+  timelineNodeWrapper: {
+    flex: 1,
+    alignItems: 'center',
+  },
+  timelineDotRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    width: '100%',
+    marginBottom: 6,
+  },
+  timelineHalfLine: {
+    flex: 1,
+    height: 2,
+  },
+  timelineDot: {
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+    zIndex: 2,
+  },
+  timelineStopText: {
+    fontSize: 12,
+    color: '#334155',
+    textAlign: 'center',
+    fontWeight: '500',
+    paddingHorizontal: 2,
+  },
+  routeCard: {
+    backgroundColor: "white",
+    borderRadius: 16,
+    padding: 16,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.05,
+    shadowRadius: 10,
+    elevation: 2,
+    marginBottom: 16,
+    borderWidth: 1,
+    borderColor: "#F3F4F6",
+  },
+  routeCardHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginBottom: 12,
+  },
+  routeCardTitle: {
+    fontSize: 16,
+    fontWeight: "700",
+    color: COLORS.text,
+    marginLeft: 8,
+  },
+  routeCardDivider: {
+    height: 1,
+    backgroundColor: "#F3F4F6",
+    marginBottom: 0,
+  },
+  chipsRow: { gap: 10, paddingBottom: 10 },
+  dayChip: {
+    width: 40,
+    height: 56,
+    borderRadius: 10,
+    backgroundColor: "white",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  dayLabel: {
+    fontSize: 10,
+    color: COLORS.textSecondary,
+    textTransform: "uppercase",
+  },
+  dayNum: { fontSize: 14, fontWeight: "600", marginTop: 2 },
+  loaderOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  loaderCard: {
+    backgroundColor: 'white',
+    padding: 24,
+    borderRadius: 16,
+    alignItems: 'center',
+    elevation: 5,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.25,
+    shadowRadius: 3.84,
+  },
+  loaderText: {
+    marginTop: 16,
+    fontSize: 16,
+    color: '#1e3a5f',
+    fontWeight: '600',
   },
 });
 

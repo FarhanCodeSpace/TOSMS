@@ -53,6 +53,7 @@ export const ActiveRideScreen: React.FC<any> = ({ route, navigation }) => {
 
   const [rideData, setRideData] = useState<Ride | null>(((route.params || {}) as any).ride || null);
   const [routeData, setRouteData] = useState<Route | null>(null);
+  const [earlyRideData, setEarlyRideData] = useState<any>(null);
   const [driverLocation, setDriverLocation] = useState<Location.LocationObjectCoords | null>(null);
   const [reachedStops, setReachedStops] = useState<string[]>([]);
   const [todayAvailableCount, setTodayAvailableCount] = useState(0);
@@ -128,6 +129,19 @@ export const ActiveRideScreen: React.FC<any> = ({ route, navigation }) => {
     }, [currentUser?.uid, route.params?.rideId])
   );
 
+  useEffect(() => {
+    let isMounted = true;
+    if (rideData?.earlyRideRequestId) {
+      getDoc(doc(db, COLLECTIONS.EARLY_RIDE_REQUESTS, rideData.earlyRideRequestId))
+        .then(snap => {
+          if (snap.exists() && isMounted) {
+            setEarlyRideData(snap.data());
+          }
+        })
+        .catch(err => console.log('Error fetching early ride request:', err));
+    }
+    return () => { isMounted = false; };
+  }, [rideData?.earlyRideRequestId]);
 
   useEffect(() => {
     let isMounted = true;
@@ -163,10 +177,8 @@ export const ActiveRideScreen: React.FC<any> = ({ route, navigation }) => {
           }
         }
 
-        // 3. Set status to active
-        if (fullRideData.status === 'scheduled') {
-          await updateDoc(rideRef, { status: 'active' });
-        }
+        // Removed auto-activation of ride upon visiting the screen.
+        // Ride will only become 'active' if explicitly started from DriverHomeScreen.
 
         // 4. Real-time aboard count listener
         const rdSnap = routeSnap.exists() ? routeSnap.data() : null;
@@ -422,6 +434,39 @@ export const ActiveRideScreen: React.FC<any> = ({ route, navigation }) => {
     };
   };
 
+  const isEarlyRide = rideData?.isEarlyRide === true || 
+                      rideData?.source === 'earlyRideSharing' || 
+                      (rideData as any)?.rideType === 'early';
+
+  let displayTotal = rideData?.totalStudents || 0;
+  let displayMales = rideData?.maleCount || 0;
+  let displayFemales = rideData?.femaleCount || 0;
+
+  // Smart Fallback Calculation strictly for Early Rides
+  if (isEarlyRide) {
+     if (earlyRideData) {
+        displayTotal = earlyRideData.studentsJoined?.length || earlyRideData.boysCount + earlyRideData.girlsCount || 1;
+        displayMales = earlyRideData.boysCount || 0;
+        displayFemales = earlyRideData.girlsCount || 0;
+     } else if (displayTotal === 0) {
+        const studentsList = Array.isArray((rideData as any)?.studentsJoined) ? (rideData as any).studentsJoined : [];
+
+        if (studentsList.length > 0) {
+           displayTotal = studentsList.length;
+           studentsList.forEach((student: any) => {
+              const gender = (student?.gender || '').toLowerCase();
+              if (gender === 'male') displayMales++;
+              if (gender === 'female') displayFemales++;
+           });
+        } else if ((rideData as any)?.requestedBy) {
+           displayTotal = 1;
+           const gender = ((rideData as any).requestedBy.gender || '').toLowerCase();
+           if (gender === 'male') displayMales = 1;
+           if (gender === 'female') displayFemales = 1;
+        }
+     }
+  }
+
   return (
     <View style={styles.mapContainer}>
       <MapView
@@ -488,8 +533,17 @@ export const ActiveRideScreen: React.FC<any> = ({ route, navigation }) => {
             <MaterialCommunityIcons name="bus" size={18} color={COLORS.primary} />
             <Text style={styles.routeNameText}>{routeData?.routeName || rideData.routeName}</Text>
           </View>
-          <View style={styles.passengerBadge}>
-            <Text style={styles.passengerCountText}>{todayAvailableCount} Available</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+            <View style={styles.passengerBadge}>
+              <Text style={styles.passengerCountText}>{todayAvailableCount} Available</Text>
+            </View>
+            {isEarlyRide && (
+              <View style={[styles.passengerBadge, { marginLeft: 8, backgroundColor: '#e0f2fe' }]}>
+                <Text style={{ fontSize: 12, fontWeight: 'bold', color: '#0369a1' }}>
+                  👥 {displayTotal} (👦 {displayMales} 👧 {displayFemales})
+                </Text>
+              </View>
+            )}
           </View>
         </View>
 

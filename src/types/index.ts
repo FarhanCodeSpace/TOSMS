@@ -187,6 +187,10 @@ export interface Ride {
   driverSummaryViewed?: boolean;
   hiddenForUsers?: string[];
   createdAt: Timestamp;
+  isEarlyRide?: boolean;
+  totalStudents?: number;
+  maleCount?: number;
+  femaleCount?: number;
 }
 
 /**

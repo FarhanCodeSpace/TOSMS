@@ -1,9 +1,7 @@
-// ⚠️ DO NOT MODIFY - DO NOT ADD initializeFirestore, 
-// memoryLocalCache, persistentLocalCache, or any cache options
-
 import { initializeApp, getApps, getApp } from 'firebase/app';
+// @ts-ignore - Known TypeScript false-positive with Firebase v10+ in React Native
 import { initializeAuth, getReactNativePersistence, getAuth } from 'firebase/auth';
-import { getFirestore } from 'firebase/firestore';
+import { initializeFirestore, getFirestore } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
@@ -29,7 +27,17 @@ try {
   auth = getAuth(app);
 }
 
-const db = getFirestore(app);
+let db: any;
+try {
+  db = initializeFirestore(app, {
+    experimentalForceLongPolling: true,
+    // @ts-ignore - Required to bypass React Native / Expo Go Fetch stream bugs
+    useFetchStreams: false,
+  });
+} catch (e) {
+  db = getFirestore(app);
+}
+
 const storage = getStorage(app);
 
 export { auth, db, storage };

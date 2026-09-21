@@ -80,31 +80,6 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
       }
     );
 
-    // Query for Standard Rides and Total Spent
-    const bookingsQuery = query(
-      collection(db, COLLECTIONS.BOOKINGS),
-      where("studentId", "==", currentUser.uid)
-    );
-
-    const unsubBookings = onSnapshot(
-      bookingsQuery,
-      (snap) => {
-        const completedBookings = snap.docs.filter(
-          (d) => {
-            const data = d.data();
-            const isCompleted = data.status === "completed" || data.status === "boarded";
-            const bookedDate = data.bookedAt?.toDate ? getPakistanDateString(data.bookedAt.toDate()) : null;
-            return isCompleted && (data.date === todayStr || bookedDate === todayStr);
-          }
-        );
-
-        standardRidesCount = completedBookings.length;
-        setTotalRides(standardRidesCount + earlyRidesCount);
-      },
-      (error) => {
-        console.error("Error fetching bookings:", error);
-      }
-    );
 
     // Query for Cancelled Rides Today
     const routeQuery = query(
@@ -118,6 +93,7 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
       unsubRidesList.forEach(unsub => unsub());
       unsubRidesList = [];
       let cancelledCountMap = new Map<string, boolean>();
+      let standardCountMap = new Map<string, boolean>();
 
       const chunkArray = (arr: any[], size: number) => {
         const result = [];
@@ -141,6 +117,24 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
             setCancelledToday(cancelledCountMap.size);
           });
           unsubRidesList.push(unsubNormal);
+
+          const completedQuery = query(
+            collection(db, COLLECTIONS.RIDES),
+            where("routeId", "in", chunk),
+            where("status", "==", "completed"),
+            where("date", "==", todayStr)
+          );
+          const unsubCompleted = onSnapshot(completedQuery, (snap) => {
+            snap.docs.forEach(d => {
+              const data = d.data();
+              if (!data.earlyRideRequestId && data.source !== "earlyRideSharing") {
+                standardCountMap.set(d.id, true);
+              }
+            });
+            standardRidesCount = standardCountMap.size;
+            setTotalRides(standardRidesCount + earlyRidesCount);
+          });
+          unsubRidesList.push(unsubCompleted);
         });
       }
 
@@ -213,7 +207,6 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
 
     return () => {
       unsubEarlyRides();
-      unsubBookings();
       unsubFee();
       unsubExemption();
       unsubRoutes();
@@ -319,23 +312,23 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
 
       {/* Action Buttons */}
       <View style={styles.actions}>
-        <Button
-          mode="contained"
-          buttonColor={COLORS.primary}
-          style={styles.actionBtn}
-          icon="account-edit"
+        <TouchableOpacity
+          style={styles.editBtn}
           onPress={() => navigation.navigate("EditProfile")}
+          activeOpacity={0.7}
         >
-          Edit Profile
-        </Button>
-        <Button
-          mode="contained"
-          buttonColor={COLORS.error}
-          style={styles.actionBtn}
+          <Icon name="account-edit" size={18} color="white" />
+          <Text style={styles.editBtnText}>Edit Profile</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.logoutBtn}
           onPress={handleLogout}
+          activeOpacity={0.7}
         >
-          Logout
-        </Button>
+          <Icon name="logout" size={18} color="white" />
+          <Text style={styles.logoutText}>Logout</Text>
+        </TouchableOpacity>
       </View>
     </ScrollView>
   );
@@ -448,8 +441,45 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   menuItemText: { fontSize: FONTS.md, fontWeight: "600", color: COLORS.text },
-  actions: { padding: SPACING.md, gap: SPACING.md, marginTop: SPACING.sm },
-  actionBtn: { borderRadius: 8 },
+  actions: { marginTop: 12 },
+  editBtn: {
+    marginHorizontal: 16,
+    marginTop: 12,
+    backgroundColor: COLORS.primary,
+    borderRadius: 12,
+    paddingVertical: 14,
+    flexDirection: "row",
+    justifyContent: "center",
+    alignItems: "center",
+    elevation: 2,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.2,
+    shadowRadius: 2,
+  },
+  editBtnText: {
+    fontSize: 15,
+    fontWeight: "600",
+    color: "white",
+    marginLeft: 8,
+  },
+  logoutBtn: {
+    marginHorizontal: 16,
+    marginTop: 12,
+    marginBottom: 32,
+    backgroundColor: "#DC2626",
+    borderRadius: 12,
+    paddingVertical: 14,
+    flexDirection: "row",
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  logoutText: {
+    fontSize: 15,
+    fontWeight: "600",
+    color: "white",
+    marginLeft: 8,
+  },
 });
 
 export default StudentProfileScreen;

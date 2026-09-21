@@ -112,7 +112,6 @@ const DriverHomeScreen: React.FC<DriverHomeScreenProps> = ({ navigation }) => {
   const [routeAvailableCounts, setRouteAvailableCounts] = useState<Record<string, number>>({});
   const [rideLoading, setRideLoading] = useState(true);
   const [routeLoading, setRouteLoading] = useState(true);
-  const [loadingAction, setLoadingAction] = useState<'start' | 'resume' | null>(null);
   const [acceptedEarlyRidesCount, setAcceptedEarlyRidesCount] = useState(0);
 
   const [currentTime, setCurrentTime] = useState(new Date());
@@ -557,26 +556,17 @@ const DriverHomeScreen: React.FC<DriverHomeScreenProps> = ({ navigation }) => {
 
   const handleStartRide = async (rideId: string, routeId: string, ride: any) => {
     try {
-      setLoadingAction('start');
       await updateDoc(doc(db, COLLECTIONS.RIDES, rideId), {
         status: "active",
       });
-      setTimeout(() => {
-        setLoadingAction(null);
-        goToActiveRideTab(rideId, routeId, ride);
-      }, 600);
+      goToActiveRideTab(rideId, routeId, ride);
     } catch (error) {
       console.error("Error starting ride:", error);
-      setLoadingAction(null);
     }
   };
 
   const handleResumeRide = (rideId: string, routeId: string, ride: any) => {
-    setLoadingAction('resume');
-    setTimeout(() => {
-      setLoadingAction(null);
-      goToActiveRideTab(rideId, routeId, ride);
-    }, 600);
+    goToActiveRideTab(rideId, routeId, ride);
   };
 
   const uniqueStudents = new Set<string>();
@@ -591,17 +581,6 @@ const DriverHomeScreen: React.FC<DriverHomeScreenProps> = ({ navigation }) => {
     return (
       <View style={styles.centered}>
         <ActivityIndicator size="large" color={COLORS.primary} />
-      </View>
-    );
-  }
-
-  if (loadingAction) {
-    return (
-      <View style={{ flex: 1, backgroundColor: '#ffffff', justifyContent: 'center', alignItems: 'center' }}>
-        <MaterialCommunityIcons name="bus-clock" size={64} color="#9ca3af" />
-        <Text style={{ marginTop: 20, fontSize: 16, color: '#6b7280' }}>
-          {loadingAction === 'resume' ? 'Connecting to ride...' : 'Loading a ride...'}
-        </Text>
       </View>
     );
   }

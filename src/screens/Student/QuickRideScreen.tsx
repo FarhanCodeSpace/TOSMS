@@ -6,6 +6,8 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   Alert,
+  Animated,
+  Easing,
 } from "react-native";
 import { Text } from "react-native-paper";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
@@ -53,6 +55,24 @@ const QuickRideScreen: React.FC<QuickRideScreenProps> = ({ navigation }) => {
   >(null);
   const [raisingHand, setRaisingHand] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
+
+  const spinValue = React.useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    Animated.loop(
+      Animated.timing(spinValue, {
+        toValue: 1,
+        duration: 2000,
+        easing: Easing.linear,
+        useNativeDriver: true,
+      })
+    ).start();
+  }, [spinValue]);
+
+  const spin = spinValue.interpolate({
+    inputRange: [0, 1],
+    outputRange: ["0deg", "360deg"],
+  });
 
   useFocusEffect(
     useCallback(() => {
@@ -376,9 +396,8 @@ const QuickRideScreen: React.FC<QuickRideScreenProps> = ({ navigation }) => {
       // If status is accepted/active, wait for the earlyRide document to fetch
       if (!earlyRide) {
         return (
-          <View style={[styles.centered, { marginTop: 40 }]}>
-            <ActivityIndicator color={COLORS.primary} size="large" />
-            <Text style={{ marginTop: 12, color: COLORS.textSecondary }}>Connecting to ride...</Text>
+          <View style={styles.centered}>
+            <ActivityIndicator color={COLORS.primary} />
           </View>
         );
       }
@@ -401,8 +420,8 @@ const QuickRideScreen: React.FC<QuickRideScreenProps> = ({ navigation }) => {
                 <Text style={{ fontSize: 11, fontWeight: '700', color: '#15803D' }}>LIVE</Text>
               </View>
             ) : earlyRide.status === 'completed' ? (
-              <View style={{ backgroundColor: '#E5E7EB', paddingHorizontal: 10, paddingVertical: 3, borderRadius: 20 }}>
-                <Text style={{ fontSize: 11, fontWeight: '700', color: '#4B5563' }}>Completed</Text>
+              <View style={{ backgroundColor: '#dcfce7', paddingHorizontal: 10, paddingVertical: 3, borderRadius: 20 }}>
+                <Text style={{ fontSize: 11, fontWeight: '700', color: '#166534' }}>Completed</Text>
               </View>
             ) : (
               <View style={{ backgroundColor: '#dcfce7', paddingHorizontal: 12, paddingVertical: 4, borderRadius: 12, overflow: 'hidden' }}>
@@ -453,11 +472,13 @@ const QuickRideScreen: React.FC<QuickRideScreenProps> = ({ navigation }) => {
           ) : !isJustCompleted ? (
             <TouchableOpacity
               style={[styles.rideBtn, { backgroundColor: "#16A34A" }]}
-              onPress={() =>
-                navigation.navigate("TrackRide", { rideId: earlyRide.rideId })
-              }
+              onPress={() => {
+                (navigation as any).navigate("ActiveTab");
+              }}
             >
-              <MaterialCommunityIcons name="map-marker-path" size={16} color="white" />
+              <Animated.View style={{ transform: [{ rotate: spin }] }}>
+                <MaterialCommunityIcons name="navigation-variant" size={18} color="white" />
+              </Animated.View>
               <Text style={styles.rideBtnText}>Track Ride</Text>
             </TouchableOpacity>
           ) : (

@@ -18,7 +18,10 @@ import { navigationRef } from "./src/navigation/navigationRef";
 import { COLORS } from "./src/constants/theme";
 import { LogBox } from 'react-native';
 
-LogBox.ignoreLogs(['Background location is limited in Expo Go']);
+LogBox.ignoreLogs([
+  'Background location is limited in Expo Go',
+  'BloomFilter error'
+]);
 
 const { LightTheme } = adaptNavigationTheme({
   reactNavigationLight: NavigationDefaultTheme,

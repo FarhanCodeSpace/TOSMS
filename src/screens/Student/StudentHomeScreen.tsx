@@ -427,6 +427,11 @@ const StudentHomeScreen: React.FC<{
     }
   }, [todayRides]);
 
+
+  const handleTrackNow = (rideId: string) => {
+    (navigation as any).navigate('ActiveTab', { rideId });
+  };
+
   const spin = spinAnim.interpolate({
     inputRange: [0, 1],
     outputRange: ["0deg", "360deg"],
@@ -1033,11 +1038,7 @@ const StudentHomeScreen: React.FC<{
                             styles.rideActionBtn,
                             { backgroundColor: "#16A34A" },
                           ]}
-                          onPress={() =>
-                            navigation.navigate("TrackRide", {
-                              rideId: ride.rideId,
-                            })
-                          }
+                          onPress={() => handleTrackNow(ride.rideId)}
                         >
                           <Animated.View style={{ transform: [{ rotate: spin }] }}>
                             <MaterialCommunityIcons

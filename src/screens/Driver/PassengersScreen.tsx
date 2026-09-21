@@ -24,9 +24,11 @@ interface StudentWithAvailability {
 }
 
 export const PassengersScreen: React.FC<any> = ({ route, navigation }) => {
-  const { routeId } = route.params as { routeId: string; rideId?: string };
+  const { routeId, rideId } = route.params as { routeId: string; rideId?: string };
 
   const [routeData, setRouteData] = useState<Route | null>(null);
+  const [rideData, setRideData] = useState<any>(null);
+  const [earlyRideData, setEarlyRideData] = useState<any>(null);
   const [students, setStudents] = useState<StudentWithAvailability[]>([]);
   const [availabilityMap, setAvailabilityMap] = useState<Record<string, any>>({});
   const [searchQuery, setSearchQuery] = useState('');
@@ -47,6 +49,21 @@ export const PassengersScreen: React.FC<any> = ({ route, navigation }) => {
 
         const rd = routeSnap.data() as Route;
         setRouteData(rd);
+        
+        if (rideId) {
+          const rideRef = doc(db, COLLECTIONS.RIDES, rideId);
+          const rideSnap = await getDoc(rideRef);
+          if (rideSnap.exists()) {
+            const fetchedRideData = rideSnap.data();
+            setRideData(fetchedRideData);
+            if (fetchedRideData.earlyRideRequestId) {
+               const erSnap = await getDoc(doc(db, COLLECTIONS.EARLY_RIDE_REQUESTS, fetchedRideData.earlyRideRequestId));
+               if (erSnap.exists()) {
+                  setEarlyRideData(erSnap.data());
+               }
+            }
+          }
+        }
         const studentIds = rd.studentIds || [];
         if (studentIds.length === 0) { setIsLoading(false); return; }
 
@@ -263,6 +280,40 @@ export const PassengersScreen: React.FC<any> = ({ route, navigation }) => {
     );
   };
 
+  const isEarlyRide = rideData?.isEarlyRide === true || 
+                      rideData?.source === 'earlyRideSharing' || 
+                      (rideData as any)?.rideType === 'early';
+
+  console.log("[PassengersScreen] Ride ID:", rideData?.id, "| isEarly:", isEarlyRide, "| source:", rideData?.source);
+
+  let displayTotal = rideData?.totalStudents || 0;
+  let displayMales = rideData?.maleCount || 0;
+  let displayFemales = rideData?.femaleCount || 0;
+
+  if (isEarlyRide) {
+     if (earlyRideData) {
+        displayTotal = earlyRideData.studentsJoined?.length || earlyRideData.boysCount + earlyRideData.girlsCount || 1;
+        displayMales = earlyRideData.boysCount || 0;
+        displayFemales = earlyRideData.girlsCount || 0;
+     } else if (displayTotal === 0) {
+        const studentsList = Array.isArray((rideData as any)?.studentsJoined) ? (rideData as any).studentsJoined : [];
+
+        if (studentsList.length > 0) {
+           displayTotal = studentsList.length;
+           studentsList.forEach((student: any) => {
+              const gender = (student?.gender || '').toLowerCase();
+              if (gender === 'male') displayMales++;
+              if (gender === 'female') displayFemales++;
+           });
+        } else if ((rideData as any)?.requestedBy) {
+           displayTotal = 1;
+           const gender = ((rideData as any).requestedBy.gender || '').toLowerCase();
+           if (gender === 'male') displayMales = 1;
+           if (gender === 'female') displayFemales = 1;
+        }
+     }
+  }
+
   return (
     <GestureHandlerRootView style={styles.container}>
       {/* Header */}
@@ -295,6 +346,35 @@ export const PassengersScreen: React.FC<any> = ({ route, navigation }) => {
           <Text style={styles.summaryLabel}>No Response</Text>
         </View>
       </View>
+
+      {/* Early Ride Demographics Card */}
+      {isEarlyRide && (
+        <View style={{
+          backgroundColor: '#ffffff',
+          borderRadius: 12,
+          padding: 16,
+          marginHorizontal: SPACING.md,
+          marginBottom: SPACING.md,
+          flexDirection: 'row',
+          justifyContent: 'space-around',
+          shadowColor: '#000',
+          shadowOpacity: 0.05,
+          elevation: 2
+        }}>
+          <View style={{ alignItems: 'center' }}>
+            <Text style={{ fontSize: 18, fontWeight: 'bold' }}>👥 {displayTotal}</Text>
+            <Text style={{ fontSize: 12, color: 'gray' }}>Total</Text>
+          </View>
+          <View style={{ alignItems: 'center' }}>
+            <Text style={{ fontSize: 18, fontWeight: 'bold' }}>👦 {displayMales}</Text>
+            <Text style={{ fontSize: 12, color: 'gray' }}>Males</Text>
+          </View>
+          <View style={{ alignItems: 'center' }}>
+            <Text style={{ fontSize: 18, fontWeight: 'bold' }}>👧 {displayFemales}</Text>
+            <Text style={{ fontSize: 12, color: 'gray' }}>Females</Text>
+          </View>
+        </View>
+      )}
 
       {/* Search Bar */}
       <Searchbar

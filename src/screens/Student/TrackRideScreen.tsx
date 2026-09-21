@@ -236,8 +236,7 @@ export const TrackRideScreen: React.FC<TrackRideScreenProps> = ({
   if (loading || !ride) {
     return (
       <View style={[styles.centerContainer, { backgroundColor: COLORS.background }]}>
-        <MaterialCommunityIcons name="bus-clock" size={48} color={COLORS.textSecondary} />
-        <Text style={{ fontSize: 16, color: COLORS.textSecondary, marginTop: 12 }}>Connecting to ride...</Text>
+        <ActivityIndicator color={COLORS.primary} size="large" />
       </View>
     );
   }

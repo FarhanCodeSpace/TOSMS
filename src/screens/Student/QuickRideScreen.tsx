@@ -38,6 +38,8 @@ type QuickRideScreenProps = {
   navigation: StackNavigationProp<StudentHomeStackParamList, "QuickRide">;
 };
 
+const alertedRejects = new Set<string>();
+
 const QuickRideScreen: React.FC<QuickRideScreenProps> = ({ navigation }) => {
   const { currentUser, updateUser } = useAuth();
   const { hasReviewedRide, isLoadingReviews } = useStudentReviews(currentUser?.uid);
@@ -108,7 +110,8 @@ const QuickRideScreen: React.FC<QuickRideScreenProps> = ({ navigation }) => {
                   allActiveRidesMap.delete(change.doc.id);
                 } else if (
                   rData.date === todayStr &&
-                  isRideVisibleToStudent(rData, currentUser.uid)
+                  isRideVisibleToStudent(rData, currentUser.uid) &&
+                  rData.source !== "earlyRideSharing"
                 ) {
                   allActiveRidesMap.set(change.doc.id, { rideId: change.doc.id, ...rData });
                 } else {
@@ -135,7 +138,7 @@ const QuickRideScreen: React.FC<QuickRideScreenProps> = ({ navigation }) => {
       // 3. Early Ride Request Listener
       const earlyQuery = query(
         collection(db, COLLECTIONS.EARLY_RIDE_REQUESTS),
-        where("status", "in", ["waiting", "accepted"]),
+        where("status", "in", ["waiting", "accepted", "rejected"]),
       );
       const unsubEarly = onSnapshot(
         earlyQuery,
@@ -158,7 +161,24 @@ const QuickRideScreen: React.FC<QuickRideScreenProps> = ({ navigation }) => {
                 (s) => s.studentId === currentUser?.uid,
               ),
             );
-          setActiveEarlyRequest(mine || null);
+          if (mine?.status === "rejected") {
+            if (!alertedRejects.has(mine.id)) {
+              alertedRejects.add(mine.id);
+              Alert.alert(
+                "Request Rejected",
+                "The driver has rejected your early ride request.",
+                [{ 
+                   text: "OK", 
+                   onPress: () => {
+                     setActiveEarlyRequest(null);
+                   } 
+                }]
+              );
+            }
+            setActiveEarlyRequest(null);
+          } else {
+            setActiveEarlyRequest(mine || null);
+          }
         },
         (error: any) => {
           if (error.code === "permission-denied") return;
@@ -312,54 +332,83 @@ const QuickRideScreen: React.FC<QuickRideScreenProps> = ({ navigation }) => {
       );
     }
 
-    if (!isCompletedAndReviewed && activeEarlyRequest?.status === "waiting") {
-      return (
-        <View style={styles.waitingCard}>
-          <View style={styles.waitingHeader}>
-            <View style={styles.waitingBadge}>
-              <MaterialCommunityIcons name="hand-wave" size={22} color="white" />
+    if (!isCompletedAndReviewed && activeEarlyRequest) {
+      if (activeEarlyRequest.status === "waiting") {
+        return (
+          <View style={styles.waitingCard}>
+            <View style={styles.waitingHeader}>
+              <View style={styles.waitingBadge}>
+                <MaterialCommunityIcons name="hand-wave" size={22} color="white" />
+              </View>
+              <View style={styles.waitingInfo}>
+                <Text style={styles.waitingTitle}>Early ride requested</Text>
+                <Text style={styles.waitingRoute}>
+                  {activeEarlyRequest.route}
+                </Text>
+              </View>
             </View>
-            <View style={styles.waitingInfo}>
-              <Text style={styles.waitingTitle}>Early ride requested</Text>
-              <Text style={styles.waitingRoute}>
-                {activeEarlyRequest.route}
+            <View style={styles.waitingRow}>
+              <Text style={styles.waitingCount}>
+                Students: {students.length}
+              </Text>
+              <Text style={styles.waitingCount}>
+                👦 {activeEarlyRequest.boysCount || 0} 👧{" "}
+                {activeEarlyRequest.girlsCount || 0}
               </Text>
             </View>
+            <TouchableOpacity
+              style={styles.waitingBtn}
+              onPress={() =>
+                navigation.navigate("EarlyRideWaiting", {
+                  requestId: activeEarlyRequest.id,
+                })
+              }
+            >
+              <MaterialCommunityIcons name="clock-outline" size={16} color="white" />
+              <Text style={styles.waitingBtnText}>
+                Waiting for driver — View
+              </Text>
+            </TouchableOpacity>
           </View>
-          <View style={styles.waitingRow}>
-            <Text style={styles.waitingCount}>
-              Students: {students.length}
-            </Text>
-            <Text style={styles.waitingCount}>
-              👦 {activeEarlyRequest.boysCount || 0} 👧{" "}
-              {activeEarlyRequest.girlsCount || 0}
-            </Text>
-          </View>
-          <TouchableOpacity
-            style={styles.waitingBtn}
-            onPress={() =>
-              navigation.navigate("EarlyRideWaiting", {
-                requestId: activeEarlyRequest.id,
-              })
-            }
-          >
-            <MaterialCommunityIcons name="clock-outline" size={16} color="white" />
-            <Text style={styles.waitingBtnText}>
-              Waiting for driver — View
-            </Text>
-          </TouchableOpacity>
-        </View>
-      );
-    }
+        );
+      }
 
-    if (!isCompletedAndReviewed && earlyRide) {
+      // If status is accepted/active, wait for the earlyRide document to fetch
+      if (!earlyRide) {
+        return (
+          <View style={[styles.centered, { marginTop: 40 }]}>
+            <ActivityIndicator color={COLORS.primary} size="large" />
+            <Text style={{ marginTop: 12, color: COLORS.textSecondary }}>Connecting to ride...</Text>
+          </View>
+        );
+      }
+
       const isJustCompleted = earlyRide.status === "completed";
+
+      const ride = activeEarlyRequest;
+      const maleStudents = ride.boysCount ?? ride.studentsJoined?.filter((s: any) => s.gender?.toLowerCase() === 'male').length ?? 0;
+      const femaleStudents = ride.girlsCount ?? ride.studentsJoined?.filter((s: any) => s.gender?.toLowerCase() === 'female').length ?? 0;
+      const totalStudents = ride.studentsJoined?.length ?? (maleStudents + femaleStudents);
       
       return (
         <View style={styles.rideCard}>
           <View style={[styles.rideAccentBar, styles.accentGreen]} />
           <View style={styles.rideTopRow}>
             <Text style={styles.rideTitle}>{earlyRide.routeName}</Text>
+            {earlyRide.status === 'active' ? (
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: '#E8F9EE', paddingHorizontal: 10, paddingVertical: 3, borderRadius: 20 }}>
+                <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: '#16A34A' }} />
+                <Text style={{ fontSize: 11, fontWeight: '700', color: '#15803D' }}>LIVE</Text>
+              </View>
+            ) : earlyRide.status === 'completed' ? (
+              <View style={{ backgroundColor: '#E5E7EB', paddingHorizontal: 10, paddingVertical: 3, borderRadius: 20 }}>
+                <Text style={{ fontSize: 11, fontWeight: '700', color: '#4B5563' }}>Completed</Text>
+              </View>
+            ) : (
+              <View style={{ backgroundColor: '#dcfce7', paddingHorizontal: 12, paddingVertical: 4, borderRadius: 12, overflow: 'hidden' }}>
+                <Text style={{ color: '#166534', fontSize: 11, fontWeight: '700' }}>Accepted</Text>
+              </View>
+            )}
           </View>
           <View style={styles.rideInfoRow}>
             <MaterialCommunityIcons
@@ -368,6 +417,18 @@ const QuickRideScreen: React.FC<QuickRideScreenProps> = ({ navigation }) => {
               color={COLORS.textSecondary}
             />
             <Text style={styles.rideInfoText}>{earlyRide.driverName}</Text>
+          </View>
+          <View style={styles.rideInfoRow}>
+            <MaterialCommunityIcons name="bus" size={16} color={COLORS.textSecondary} />
+            <Text style={styles.rideInfoText}>
+              Vehicle: {earlyRide.vehicleType || 'Coaster'} - {earlyRide.vehiclePlate || 'TBD'}
+            </Text>
+          </View>
+          <View style={styles.rideInfoRow}>
+            <MaterialCommunityIcons name="account-group" size={16} color={COLORS.textSecondary} />
+            <Text style={styles.rideInfoText}>
+              {totalStudents} students (👦 {maleStudents} 👧 {femaleStudents})
+            </Text>
           </View>
           
           {isJustCompleted && !hasReviewed && !isLoadingReviews ? (

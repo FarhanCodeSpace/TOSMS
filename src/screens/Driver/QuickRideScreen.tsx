@@ -43,6 +43,7 @@ const DriverQuickRideScreen: React.FC<any> = ({ navigation }) => {
     (Ride & { rideId: string }) | null
   >(null);
   const [acceptingId, setAcceptingId] = useState<string | null>(null);
+  const [rejectingId, setRejectingId] = useState<string | null>(null);
   const [startingRide, setStartingRide] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadingAcceptedRide, setLoadingAcceptedRide] = useState(false);
@@ -121,18 +122,47 @@ const DriverQuickRideScreen: React.FC<any> = ({ navigation }) => {
       const acceptedQuery = query(
         collection(db, COLLECTIONS.EARLY_RIDE_REQUESTS),
         where("acceptedDriverId", "==", currentUser.uid),
-        where("status", "==", "accepted"),
+        where("status", "in", ["accepted", "withdrawn", "cancelled"]),
       );
       const unsubAccepted = onSnapshot(
         acceptedQuery,
         (snap) => {
           if (!auth.currentUser) return;
+          
+          let alertTriggered = false;
+          snap.docChanges().forEach((change) => {
+            const data = change.doc.data();
+            if (data.status === 'withdrawn' || data.status === 'cancelled') {
+              alertTriggered = true;
+            }
+          });
+
+          if (alertTriggered) {
+            Alert.alert(
+              "Request Withdrawn",
+              "The student has withdrawn this early ride request.",
+              [
+                {
+                  text: "OK",
+                  onPress: () => {
+                    setAcceptedRequest(null);
+                    setAcceptedRide(null);
+                    if (navigation.canGoBack()) {
+                      navigation.goBack();
+                    }
+                  }
+                }
+              ]
+            );
+            return;
+          }
+
           if (!snap.empty) {
             const todayStr = getPakistanTodayString();
             const validDocs = snap.docs.filter((d) => {
                const r = d.data();
                const reqDate = r.createdAt?.toDate ? r.createdAt.toDate() : new Date();
-               return getPakistanDateString(reqDate) === todayStr;
+               return getPakistanDateString(reqDate) === todayStr && r.status === 'accepted';
             });
 
             if (validDocs.length > 0) {
@@ -247,13 +277,21 @@ const DriverQuickRideScreen: React.FC<any> = ({ navigation }) => {
     }
   };
 
-  const handleReject = async (requestId: string) => {
-    if (!currentUser) return;
-    try {
-      await rejectEarlyRide(requestId, currentUser.uid);
-    } catch (error) {
-      console.error("Reject early ride error:", error);
-    }
+  const handleReject = (requestId: string) => {
+    if (!currentUser || rejectingId) return;
+    setRejectingId(requestId);
+    
+    // Delay slightly so the user can see the loader before the item is removed by Firestore listener
+    setTimeout(() => {
+      rejectEarlyRide(requestId, currentUser.uid).catch((error) => {
+        console.error("Reject early ride error:", error);
+      });
+      
+      setRejectingId(null);
+      Alert.alert("Rejected", "You have rejected the ride request.", [
+        { text: "OK" }
+      ]);
+    }, 500);
   };
 
   const isSummaryViewed = acceptedRide && (acceptedRide.status === "completed" || (acceptedRide as any).driverSummaryViewed);
@@ -314,6 +352,10 @@ const DriverQuickRideScreen: React.FC<any> = ({ navigation }) => {
   const acceptedCardActive = acceptedRideLifecycleStatus === "active";
   const acceptedCardCompleted = acceptedRideLifecycleStatus === "completed";
 
+  const totalAcceptedStudents = acceptedRide?.passengerIds?.length ?? acceptedRequest?.studentsJoined?.length ?? 0;
+  const acceptedBoys = acceptedRequest?.boysCount ?? acceptedRequest?.studentsJoined?.filter((s: any) => s.gender?.toLowerCase() === 'male').length ?? 0;
+  const acceptedGirls = acceptedRequest?.girlsCount ?? acceptedRequest?.studentsJoined?.filter((s: any) => s.gender?.toLowerCase() === 'female').length ?? 0;
+
   return (
     <View style={styles.container}>
       <StatusBar style="light" />
@@ -357,8 +399,8 @@ const DriverQuickRideScreen: React.FC<any> = ({ navigation }) => {
                   <Text style={styles.badgeCompletedText}>Completed</Text>
                 </View>
               ) : (
-                <View style={styles.badgeScheduled}>
-                  <Text style={styles.badgeScheduledText}>{acceptedRideStatusLabel}</Text>
+                <View style={[styles.badgeScheduled, { backgroundColor: "#dcfce7", borderWidth: 0 }]}>
+                  <Text style={[styles.badgeScheduledText, { color: "#166534" }]}>{acceptedRideStatusLabel}</Text>
                 </View>
               )}
             </View>
@@ -379,10 +421,7 @@ const DriverQuickRideScreen: React.FC<any> = ({ navigation }) => {
             <View style={styles.acceptedRow}>
               <MaterialCommunityIcons name="account-group" size={16} color={COLORS.textSecondary} />
               <Text style={styles.acceptedRowText}>
-                {acceptedRide?.passengerIds?.length ||
-                  acceptedRequest?.studentsJoined?.length ||
-                  0}{" "}
-                students
+                {totalAcceptedStudents} students (👦 {acceptedBoys} 👧 {acceptedGirls})
               </Text>
             </View>
             {acceptedCardActive ? (
@@ -424,7 +463,7 @@ const DriverQuickRideScreen: React.FC<any> = ({ navigation }) => {
           <View style={styles.centered}>
             <ActivityIndicator size="large" color={COLORS.primary} />
           </View>
-        ) : visibleRequests.length === 0 ? (
+        ) : visibleRequests.length === 0 && (!acceptedRideId || loadingAcceptedRide) ? (
           <View style={styles.emptyCard}>
             <MaterialCommunityIcons name="hand-wave-outline" size={40} color="#D1D5DB" />
             <Text style={styles.emptyTitle}>No early ride requests</Text>
@@ -486,9 +525,16 @@ const DriverQuickRideScreen: React.FC<any> = ({ navigation }) => {
                   <TouchableOpacity
                     style={styles.rejectBtn}
                     onPress={() => handleReject(request.id)}
+                    disabled={rejectingId === request.id}
                   >
-                    <MaterialCommunityIcons name="close-circle" size={16} color="white" />
-                    <Text style={styles.rejectBtnText}>Reject</Text>
+                    {rejectingId === request.id ? (
+                      <ActivityIndicator size="small" color="white" />
+                    ) : (
+                      <>
+                        <MaterialCommunityIcons name="close-circle" size={16} color="white" />
+                        <Text style={styles.rejectBtnText}>Reject</Text>
+                      </>
+                    )}
                   </TouchableOpacity>
                 </View>
               </View>

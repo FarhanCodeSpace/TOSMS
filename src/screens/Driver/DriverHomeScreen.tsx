@@ -113,6 +113,7 @@ const DriverHomeScreen: React.FC<DriverHomeScreenProps> = ({ navigation }) => {
   const [rideLoading, setRideLoading] = useState(true);
   const [routeLoading, setRouteLoading] = useState(true);
   const [loadingAction, setLoadingAction] = useState<'start' | 'resume' | null>(null);
+  const [acceptedEarlyRidesCount, setAcceptedEarlyRidesCount] = useState(0);
 
   const [currentTime, setCurrentTime] = useState(new Date());
   useEffect(() => {
@@ -213,6 +214,7 @@ const DriverHomeScreen: React.FC<DriverHomeScreenProps> = ({ navigation }) => {
           const activeRouteIds = new Set<string>();
           const studentAvailabilityMap = new Map<string, { isAvailable: boolean; boarded: boolean }>();
           const ridesMap = new Map<string, Ride & { rideId: string }>();
+          const earlyRidesMap = new Map<string, Ride & { rideId: string }>();
           const routesMap = new Map<string, Route & { routeId: string }>();
 
           // Function to cleanup map resources
@@ -318,7 +320,7 @@ const DriverHomeScreen: React.FC<DriverHomeScreenProps> = ({ navigation }) => {
                 const ridesQuery = query(
                   collection(db, COLLECTIONS.RIDES),
                   where("routeId", "==", routeId),
-                  where("status", "in", ["scheduled", "active", "completed"])
+                  where("status", "in", ["scheduled", "active", "completed", "cancelled"])
                 );
                 const unsubRides = onSnapshot(ridesQuery, (snapshot) => {
                   if (!auth.currentUser) return;
@@ -326,6 +328,11 @@ const DriverHomeScreen: React.FC<DriverHomeScreenProps> = ({ navigation }) => {
                   Array.from(ridesMap.values()).forEach(r => {
                     if (r.routeId === routeId) {
                       ridesMap.delete(r.rideId);
+                    }
+                  });
+                  Array.from(earlyRidesMap.values()).forEach(r => {
+                    if (r.routeId === routeId) {
+                      earlyRidesMap.delete(r.rideId);
                     }
                   });
 
@@ -345,9 +352,15 @@ const DriverHomeScreen: React.FC<DriverHomeScreenProps> = ({ navigation }) => {
                       return;
                     }
 
+                    if (rData.source === "earlyRideSharing" || rData.earlyRideRequestId) {
+                      earlyRidesMap.set(d.id, { ...rData, rideId: d.id } as Ride & { rideId: string });
+                      return;
+                    }
+
                     ridesMap.set(d.id, { ...rData, rideId: d.id } as Ride & { rideId: string });
                   });
                   updateRidesArray();
+                  setAcceptedEarlyRidesCount(earlyRidesMap.size);
                 }, (err: any) => {
                   if (err.code === "permission-denied") return;
                   console.error("Ride listener error:", err);
@@ -356,42 +369,8 @@ const DriverHomeScreen: React.FC<DriverHomeScreenProps> = ({ navigation }) => {
               }
             });
 
-            // Explicitly fetch early rides for the driver
-            if (!ridesSubscriptions.has("earlyRides")) {
-              const earlyRidesQuery = query(
-                collection(db, COLLECTIONS.RIDES),
-                where("driverId", "==", auth.currentUser?.uid),
-                where("status", "in", ["scheduled", "active", "completed"])
-              );
-              const unsubEarly = onSnapshot(earlyRidesQuery, (snapshot) => {
-                if (!auth.currentUser) return;
-                
-                snapshot.docChanges().forEach((change) => {
-                  const d = change.doc;
-                  const rData = d.data() as Ride & { date?: string; source?: string; earlyRideRequestId?: string };
-                  if (rData.source !== "earlyRideSharing" && !rData.earlyRideRequestId) return;
-                  
-                  if (change.type === 'removed') {
-                    ridesMap.delete(d.id);
-                  } else {
-                    const rDateKey = rData.date || rData.departureTime?.split('T')[0] || (rData as any).createdAt?.split('T')[0];
-                    if (rDateKey && rDateKey !== todayStr) return;
-                    
-                    if (rData.status === "completed" && rData.driverSummaryViewed) {
-                      ridesMap.delete(d.id);
-                      return;
-                    }
-                    
-                    ridesMap.set(d.id, { ...rData, rideId: d.id } as Ride & { rideId: string });
-                  }
-                });
-                updateRidesArray();
-              }, (err: any) => {
-                if (err.code === "permission-denied") return;
-                console.error("Early Ride listener error:", err);
-              });
-              ridesSubscriptions.set("earlyRides", unsubEarly);
-            }
+            // Explicitly fetch early rides for the driver is REMOVED to isolate Early Rides
+            // from the normal Home Screen list. They are managed in QuickRideScreen.
 
             // Fetch Waiting Early Ride Requests assigned to this driver
             if (!ridesSubscriptions.has("waitingReqs")) {
@@ -419,7 +398,7 @@ const DriverHomeScreen: React.FC<DriverHomeScreenProps> = ({ navigation }) => {
                   // B. Status Check
                   const isWaitingState = ride.status === 'waiting' || ride.status === 'requested';
                   const isAcceptedByMe = (ride.status !== 'waiting' && ride.status !== 'requested') && ride.acceptedDriverId === currentDriverId;
-                  const isNotCancelled = ride.status !== 'cancelled' && ride.status !== 'rejected';
+                  const isNotCancelled = ride.status !== 'cancelled' && ride.status !== 'rejected' && ride.status !== 'withdrawn';
 
                   // C. Route Check
                   const routeId = ride.routeId || ride.route;
@@ -632,38 +611,8 @@ const DriverHomeScreen: React.FC<DriverHomeScreenProps> = ({ navigation }) => {
   const currentDriverId = currentUser?.uid;
   const normalRidesCount = normalRides?.filter(ride => ride.driverId === currentDriverId).length || 0;
 
-  // Build driverRouteIds and earlyRides array to match the requested calculation
-  const driverRouteIds = currentUser?.assignedRouteIds || (currentUser?.routeId ? [currentUser.routeId] : []);
-  const earlyRides = [
-    ...waitingEarlyRequests.map(req => ({
-      status: req.status,
-      routeId: req.routeId || req.route,
-      driverId: req.acceptedDriverId,
-    })),
-    ...todayRides.filter(r => r.source === "earlyRideSharing" || r.earlyRideRequestId).map(r => ({
-      status: r.status,
-      routeId: r.routeId,
-      driverId: r.driverId,
-    }))
-  ];
-
-  // 2. Count Early Rides based on strict business logic
-  const earlyRidesCount = earlyRides?.filter(ride => {
-    // Ignore if cancelled or rejected completely
-    if (ride.status === 'cancelled' || ride.status === 'rejected') return false;
-
-    // Rule A: If waiting, count it for ALL drivers assigned to this route
-    const isWaiting = (ride.status === 'waiting' || ride.status === 'requested');
-    const belongsToMyRoute = driverRouteIds && driverRouteIds.includes(ride.routeId);
-
-    // Rule B: If accepted/active/completed, count it ONLY for the driver who accepted it
-    const isAcceptedByMe = (ride.status !== 'waiting' && ride.status !== 'requested') && ride.driverId === currentDriverId;
-
-    return (isWaiting && belongsToMyRoute) || isAcceptedByMe;
-  }).length || 0;
-
   // 3. Final Total
-  const finalRidesTodayCount = normalRidesCount + earlyRidesCount;
+  const finalRidesTodayCount = normalRidesCount + acceptedEarlyRidesCount;
 
   return (
     <View style={styles.container}>
@@ -954,8 +903,10 @@ const DriverHomeScreen: React.FC<DriverHomeScreenProps> = ({ navigation }) => {
                     />
                     <View style={styles.rideTopRow}>
                       <Text style={styles.rideRouteTitle}>{ride.routeName}</Text>
-                      <View style={styles.badgeScheduled}>
-                        <Text style={styles.badgeTextScheduled}>Scheduled</Text>
+                      <View style={ride.source === "earlyRideSharing" ? [styles.badgeScheduled, { backgroundColor: "#dcfce7" }] : styles.badgeScheduled}>
+                        <Text style={ride.source === "earlyRideSharing" ? [styles.badgeTextScheduled, { color: "#166534" }] : styles.badgeTextScheduled}>
+                          {ride.source === "earlyRideSharing" ? "Accepted" : "Scheduled"}
+                        </Text>
                       </View>
                     </View>
                     <View style={styles.rideInfoRow}>

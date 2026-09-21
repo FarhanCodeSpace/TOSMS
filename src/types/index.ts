@@ -252,7 +252,8 @@ export interface EarlyRideRequest {
   studentsJoined: EarlyRideStudent[];
   boysCount: number;
   girlsCount: number;
-  status: "waiting" | "accepted" | "cancelled" | "expired";
+  status?: 'waiting' | 'requested' | 'accepted' | 'active' | 'completed' | 'cancelled' | 'rejected' | 'withdrawn' | 'expired';
+  creatorId?: string;
   assignedDriverIds: string[];
   acceptedDriverId: string | null;
   vehicle: EarlyRideVehicle | null;

@@ -186,6 +186,7 @@ export async function raiseHand({
     boysCount: gender === "male" ? 1 : 0,
     girlsCount: gender === "female" ? 1 : 0,
     status: "waiting",
+    creatorId: studentId,
     assignedDriverIds,
     acceptedDriverId: null,
     vehicle: null,
@@ -242,7 +243,7 @@ export async function withdrawFromEarlyRide(
     };
 
     if (remaining.length === 0) {
-      updates.status = "cancelled";
+      updates.status = "withdrawn";
     }
 
     tx.update(reqRef, updates);
@@ -261,6 +262,7 @@ export async function rejectEarlyRide(
   await updateDoc(doc(db, COLLECTIONS.EARLY_RIDE_REQUESTS, requestId), {
     rejectedBy: arrayUnion(driverId),
     assignedDriverIds: arrayUnion(driverId),
+    status: "rejected",
     updatedAt: Timestamp.now(),
   });
 }

@@ -80,6 +80,7 @@ const StudentHomeScreen: React.FC<{
   const [myRoutes, setMyRoutes] = useState<any[]>([]);
   const [todayRides, setTodayRides] = useState<any[]>([]);
   const [waitingEarlyCount, setWaitingEarlyCount] = useState(0);
+  const [acceptedEarlyRidesCount, setAcceptedEarlyRidesCount] = useState(0);
   const [feeStatus, setFeeStatus] = useState<
     "pending" | "submitted" | "verified" | "exempt"
   >("pending");
@@ -151,12 +152,13 @@ const StudentHomeScreen: React.FC<{
         
         const routeIdChunks = chunkArray(routeIds, 10);
         let allRidesMap = new Map();
+        let allEarlyRidesMap = new Map();
 
         routeIdChunks.forEach(chunk => {
           const rideQuery = query(
             collection(db, COLLECTIONS.RIDES),
             where("routeId", "in", chunk),
-            where("status", "in", ["scheduled", "active", "completed"]),
+            where("status", "in", ["scheduled", "active", "completed", "cancelled"]),
           );
 
           const unsub = onSnapshot(
@@ -169,13 +171,19 @@ const StudentHomeScreen: React.FC<{
                 const rData = change.doc.data();
                 if (change.type === "removed") {
                   allRidesMap.delete(change.doc.id);
+                  allEarlyRidesMap.delete(change.doc.id);
                 } else if (
                   rData.date === todayStr &&
                   isRideVisibleToStudent(rData, currentUser.uid)
                 ) {
-                  allRidesMap.set(change.doc.id, { rideId: change.doc.id, ...rData });
+                  if (rData.source === "earlyRideSharing") {
+                    allEarlyRidesMap.set(change.doc.id, rData);
+                  } else {
+                    allRidesMap.set(change.doc.id, { rideId: change.doc.id, ...rData });
+                  }
                 } else {
                   allRidesMap.delete(change.doc.id);
+                  allEarlyRidesMap.delete(change.doc.id);
                 }
               });
 
@@ -190,6 +198,7 @@ const StudentHomeScreen: React.FC<{
                 return timeA.localeCompare(timeB);
               });
               setTodayRides(rides);
+              setAcceptedEarlyRidesCount(allEarlyRidesMap.size);
             },
             (error: any) => {
               if (error.code === "permission-denied") return;
@@ -203,7 +212,7 @@ const StudentHomeScreen: React.FC<{
         const earlyRideQuery = query(
           collection(db, COLLECTIONS.RIDES),
           where("passengerIds", "array-contains", currentUser.uid),
-          where("status", "in", ["scheduled", "active", "completed"])
+          where("status", "in", ["scheduled", "active", "completed", "cancelled"])
         );
         const unsubEarly = onSnapshot(
           earlyRideQuery,
@@ -213,16 +222,22 @@ const StudentHomeScreen: React.FC<{
 
             snapshot.docChanges().forEach((change) => {
               const rData = change.doc.data();
-              if (change.type === "removed") {
-                allRidesMap.delete(change.doc.id);
-              } else if (
-                rData.date === todayStr &&
-                isRideVisibleToStudent(rData, currentUser.uid)
-              ) {
-                allRidesMap.set(change.doc.id, { rideId: change.doc.id, ...rData });
-              } else {
-                allRidesMap.delete(change.doc.id);
-              }
+                if (change.type === "removed") {
+                  allRidesMap.delete(change.doc.id);
+                  allEarlyRidesMap.delete(change.doc.id);
+                } else if (
+                  rData.date === todayStr &&
+                  isRideVisibleToStudent(rData, currentUser.uid)
+                ) {
+                  if (rData.source === "earlyRideSharing") {
+                    allEarlyRidesMap.set(change.doc.id, rData);
+                  } else {
+                    allRidesMap.set(change.doc.id, { rideId: change.doc.id, ...rData });
+                  }
+                } else {
+                  allRidesMap.delete(change.doc.id);
+                  allEarlyRidesMap.delete(change.doc.id);
+                }
             });
 
             let rides = Array.from(allRidesMap.values());
@@ -236,6 +251,7 @@ const StudentHomeScreen: React.FC<{
               return timeA.localeCompare(timeB);
             });
             setTodayRides(rides);
+            setAcceptedEarlyRidesCount(allEarlyRidesMap.size);
           },
           (error: any) => {
             if (error.code === "permission-denied") return;
@@ -268,6 +284,7 @@ const StudentHomeScreen: React.FC<{
       } else {
         setTodayRides([]);
         setWaitingEarlyCount(0);
+        setAcceptedEarlyRidesCount(0);
       }
 
       // 3. Fee Status Listener
@@ -551,7 +568,7 @@ const StudentHomeScreen: React.FC<{
                 color={COLORS.accent}
               />
               <Text style={[styles.summaryNumber, { color: COLORS.accent }]}>
-                {todayRides.length + waitingEarlyCount}
+                {todayRides.length + waitingEarlyCount + acceptedEarlyRidesCount}
               </Text>
               <Text style={styles.summaryLabel}>Rides Today</Text>
             </View>
@@ -856,13 +873,20 @@ const StudentHomeScreen: React.FC<{
                           <View
                             style={[
                               styles.rideStatusPill,
-                              { backgroundColor: "rgba(33, 150, 243, 0.1)" },
+                              ride.source === "earlyRideSharing" 
+                                ? { backgroundColor: "#dcfce7" } 
+                                : { backgroundColor: "rgba(33, 150, 243, 0.1)" },
                             ]}
                           >
                             <Text
-                              style={[styles.rideStatusText, { color: "#2196F3" }]}
+                              style={[
+                                styles.rideStatusText, 
+                                ride.source === "earlyRideSharing" 
+                                  ? { color: "#166534" } 
+                                  : { color: "#2196F3" }
+                              ]}
                             >
-                              Scheduled
+                              {ride.source === "earlyRideSharing" ? "Accepted" : "Scheduled"}
                             </Text>
                           </View>
                         </View>

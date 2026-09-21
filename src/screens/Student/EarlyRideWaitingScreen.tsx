@@ -55,6 +55,27 @@ const EarlyRideWaitingScreen: React.FC<EarlyRideWaitingScreenProps> = ({
             id: snap.id,
             ...snap.data(),
           } as EarlyRideRequest & { id: string };
+
+          if (data.status === "rejected") {
+            Alert.alert("Request Rejected", "The driver has rejected your early ride request.", [
+              { text: "OK", onPress: () => {
+                setRequest(null);
+                if (navigation.canGoBack()) {
+                  navigation.goBack();
+                }
+              } },
+            ]);
+          } else if (data.status === "cancelled") {
+            Alert.alert("Cancelled", "The driver or admin has cancelled this ride.", [
+              { text: "OK", onPress: () => {
+                setRequest(null);
+                if (navigation.canGoBack()) {
+                  navigation.goBack();
+                }
+              } },
+            ]);
+          }
+
           setRequest(data);
           setLoading(false);
         },
@@ -77,7 +98,11 @@ const EarlyRideWaitingScreen: React.FC<EarlyRideWaitingScreenProps> = ({
         currentUser.gender || "male",
       );
       if (removed) {
-        navigation.replace("StudentHome");
+        Alert.alert(
+          "Withdrawn",
+          "You have successfully withdrawn your request.",
+          [{ text: "OK", onPress: () => navigation.goBack() }]
+        );
       }
     } catch (error) {
       console.error("Withdraw error:", error);
@@ -121,30 +146,6 @@ const EarlyRideWaitingScreen: React.FC<EarlyRideWaitingScreenProps> = ({
     );
   }
 
-  // Cancelled: everyone withdrew.
-  if (request?.status === "cancelled") {
-    return (
-      <View style={styles.centered}>
-        <MaterialCommunityIcons
-          name="close-circle-outline"
-          size={72}
-          color="#D1D5DB"
-        />
-        <Text style={styles.stateTitle}>Request cancelled</Text>
-        <Text style={styles.stateSubtitle}>
-          This early ride request was cancelled.
-        </Text>
-        <Button
-          mode="contained"
-          buttonColor={COLORS.primary}
-          style={styles.stateButton}
-          onPress={() => navigation.replace("StudentHome")}
-        >
-          Back to Home
-        </Button>
-      </View>
-    );
-  }
 
   if (!request) {
     return (
@@ -312,7 +313,7 @@ const EarlyRideWaitingScreen: React.FC<EarlyRideWaitingScreenProps> = ({
             disabled={withdrawing}
           >
             {withdrawing ? (
-              <ActivityIndicator size="small" color="#DC2626" />
+              <ActivityIndicator size="small" color="#ffffff" />
             ) : (
               <>
                 <MaterialCommunityIcons

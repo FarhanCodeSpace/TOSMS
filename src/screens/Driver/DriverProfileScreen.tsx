@@ -96,7 +96,7 @@ export const DriverProfileScreen: React.FC<DriverProfileScreenProps> = ({ naviga
     const cancelledQuery = query(
       collection(db, COLLECTIONS.RIDES),
       where("driverId", "==", currentUser.uid),
-      where("status", "==", "cancelled"),
+      where("status", "in", ["cancelled", "withdrawn", "rejected"]),
       where("date", "==", todayStr)
     );
     const unsubscribeCancelled = onSnapshot(

@@ -18,7 +18,7 @@ import { formatDistanceToNow, format } from "date-fns";
 import { StackScreenProps } from "@react-navigation/stack";
 import { StudentProfileStackParamList } from "@navigation/types";
 import { formatPKR, formatPhoneNumber } from "@utils/formatters";
-import { getPakistanTodayString } from "@utils/dateHelpers";
+import { getPakistanTodayString, getPakistanDateString } from "@utils/dateHelpers";
 
 const getInitials = (name: string): string => {
   const parts = name.trim().split(" ");
@@ -55,12 +55,14 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
   useEffect(() => {
     if (!currentUser?.uid) return;
 
+    const todayStr = getPakistanTodayString();
 
     // Query for Early Rides (which use passengerIds)
     const earlyRidesQuery = query(
       collection(db, COLLECTIONS.RIDES),
       where("passengerIds", "array-contains", currentUser.uid),
-      where("status", "==", "completed")
+      where("status", "==", "completed"),
+      where("date", "==", todayStr)
     );
 
     let earlyRidesCount = 0;
@@ -88,7 +90,12 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
       bookingsQuery,
       (snap) => {
         const completedBookings = snap.docs.filter(
-          (d) => d.data().status === "completed" || d.data().status === "boarded"
+          (d) => {
+            const data = d.data();
+            const isCompleted = data.status === "completed" || data.status === "boarded";
+            const bookedDate = data.bookedAt?.toDate ? getPakistanDateString(data.bookedAt.toDate()) : null;
+            return isCompleted && (data.date === todayStr || bookedDate === todayStr);
+          }
         );
 
         standardRidesCount = completedBookings.length;
@@ -100,7 +107,6 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
     );
 
     // Query for Cancelled Rides Today
-    const todayStr = getPakistanTodayString();
     const routeQuery = query(
       collection(db, COLLECTIONS.ROUTES),
       where("studentIds", "array-contains", currentUser.uid)
@@ -127,7 +133,7 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
           const normalQuery = query(
             collection(db, COLLECTIONS.RIDES),
             where("routeId", "in", chunk),
-            where("status", "==", "cancelled"),
+            where("status", "in", ["cancelled", "withdrawn", "rejected"]),
             where("date", "==", todayStr)
           );
           const unsubNormal = onSnapshot(normalQuery, (snap) => {
@@ -141,7 +147,7 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
       const earlyQuery = query(
         collection(db, COLLECTIONS.RIDES),
         where("passengerIds", "array-contains", currentUser.uid),
-        where("status", "==", "cancelled"),
+        where("status", "in", ["cancelled", "withdrawn", "rejected"]),
         where("date", "==", todayStr)
       );
       const unsubEarly = onSnapshot(earlyQuery, (snap) => {

@@ -8,7 +8,9 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { Text, Button } from 'react-native-paper';
-import MapView, { Marker, Polyline, UrlTile } from 'react-native-maps';
+import MapView, { Marker, Polyline, PROVIDER_GOOGLE } from 'react-native-maps';
+import { MAP_PROVIDER, SHOULD_USE_DEV_WEB_MAP } from '@constants/maps';
+import { InteractiveWebMap } from '@components/common';
 import { db } from '@config/firebase';
 import { COLLECTIONS } from '@config/firebaseCollections';
 import { doc, getDoc, Timestamp } from 'firebase/firestore';
@@ -58,6 +60,7 @@ export const RideDetailScreen: React.FC<RideDetailScreenProps> = ({ route, navig
   const { rideId } = route.params;
   const [ride, setRide] = useState<RideData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [useDevWebMap, setUseDevWebMap] = useState(SHOULD_USE_DEV_WEB_MAP);
 
   useEffect(() => {
     const fetchRide = async () => {
@@ -91,9 +94,14 @@ export const RideDetailScreen: React.FC<RideDetailScreenProps> = ({ route, navig
     );
   }
 
+  const startLat = ride.startLocation?.latitude ?? 33.6844;
+  const startLng = ride.startLocation?.longitude ?? 73.0479;
+  const endLat = ride.endLocation?.latitude ?? 33.7294;
+  const endLng = ride.endLocation?.longitude ?? 73.0931;
+
   const allMapCoords = [
-    { latitude: ride.startLocation.latitude, longitude: ride.startLocation.longitude },
-    { latitude: ride.endLocation.latitude, longitude: ride.endLocation.longitude },
+    { latitude: startLat, longitude: startLng },
+    { latitude: endLat, longitude: endLng },
   ];
 
   const initials = ride.driverName?.split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase() || '??';
@@ -102,21 +110,56 @@ export const RideDetailScreen: React.FC<RideDetailScreenProps> = ({ route, navig
     <View style={styles.container}>
       <ScrollView style={styles.scroll} contentContainerStyle={{ paddingBottom: 100 }}>
         {/* Map */}
-        <MapView
-          mapType="standard"
-          style={styles.map}
-          initialRegion={{
-            latitude: (ride.startLocation.latitude + ride.endLocation.latitude) / 2,
-            longitude: (ride.startLocation.longitude + ride.endLocation.longitude) / 2,
-            latitudeDelta: Math.abs(ride.startLocation.latitude - ride.endLocation.latitude) * 2 + 0.05,
-            longitudeDelta: Math.abs(ride.startLocation.longitude - ride.endLocation.longitude) * 2 + 0.05,
-          }}
-        >
-          <UrlTile maximumZ={19} urlTemplate="https://a.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png" />
-          <Marker coordinate={{ latitude: ride.startLocation.latitude, longitude: ride.startLocation.longitude }} pinColor="green" title="Start" description={ride.startLocation.name} />
-          <Marker coordinate={{ latitude: ride.endLocation.latitude, longitude: ride.endLocation.longitude }} pinColor="red" title="End" description={ride.endLocation.name} />
-          <Polyline coordinates={allMapCoords} strokeColor={COLORS.primary} strokeWidth={4} />
-        </MapView>
+        {useDevWebMap ? (
+          <View style={styles.map}>
+            <InteractiveWebMap
+              compact={true}
+              initialRegion={{
+                latitude: (startLat + endLat) / 2,
+                longitude: (startLng + endLng) / 2,
+                latitudeDelta: Math.abs(startLat - endLat) * 2 + 0.05,
+                longitudeDelta: Math.abs(startLng - endLng) * 2 + 0.05,
+              }}
+              stops={[
+                { latitude: startLat, longitude: startLng, stopName: ride.startLocation?.name || 'Start', order: 1 },
+                { latitude: endLat, longitude: endLng, stopName: ride.endLocation?.name || 'End', order: 2 },
+              ]}
+              polylineCoordinates={allMapCoords}
+              style={{ flex: 1 }}
+              onToggleNative={() => setUseDevWebMap(false)}
+            />
+          </View>
+        ) : (
+          <View style={{ position: 'relative' }}>
+            <MapView
+              provider={MAP_PROVIDER}
+              mapType="standard"
+              style={styles.map}
+              initialRegion={{
+                latitude: (startLat + endLat) / 2,
+                longitude: (startLng + endLng) / 2,
+                latitudeDelta: Math.abs(startLat - endLat) * 2 + 0.05,
+                longitudeDelta: Math.abs(startLng - endLng) * 2 + 0.05,
+              }}
+              loadingEnabled={true}
+              loadingIndicatorColor={COLORS.primary}
+              loadingBackgroundColor="#FFFFFF"
+            >
+              <Marker coordinate={{ latitude: startLat, longitude: startLng }} pinColor="green" title="Start" description={ride.startLocation?.name} />
+              <Marker coordinate={{ latitude: endLat, longitude: endLng }} pinColor="red" title="End" description={ride.endLocation?.name} />
+              <Polyline coordinates={allMapCoords} strokeColor={COLORS.primary} strokeWidth={4} />
+            </MapView>
+            {__DEV__ && (
+              <TouchableOpacity
+                style={styles.devCardToggleBtn}
+                onPress={() => setUseDevWebMap(true)}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.devCardToggleBtnText}>🌐 Web Map</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        )}
 
         {/* Route Title */}
         <View style={styles.section}>
@@ -274,6 +317,28 @@ const styles = StyleSheet.create({
   bottomBarLabel: { color: COLORS.textSecondary, fontSize: FONTS.sm },
   bottomBarPrice: { fontSize: FONTS.xl, fontWeight: 'bold', color: COLORS.primary },
   bookBtn: { borderRadius: 25, paddingHorizontal: SPACING.sm },
+  devCardToggleBtn: {
+    position: 'absolute',
+    top: 8,
+    right: 8,
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: '#1A3C5E',
+    elevation: 3,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.2,
+    shadowRadius: 2,
+    zIndex: 999,
+  },
+  devCardToggleBtnText: {
+    color: '#1A3C5E',
+    fontSize: 10,
+    fontWeight: '600',
+  },
 });
 
 export default RideDetailScreen;

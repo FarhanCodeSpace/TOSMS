@@ -2,7 +2,9 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import { View, StyleSheet, ScrollView, Alert, TouchableOpacity } from 'react-native';
 import { Text } from 'react-native-paper';
-import MapView, { Marker, Polyline, UrlTile, PROVIDER_GOOGLE } from 'react-native-maps';
+import MapView, { Marker, Polyline, PROVIDER_GOOGLE } from 'react-native-maps';
+import { MAP_PROVIDER, SHOULD_USE_DEV_WEB_MAP } from '@constants/maps';
+import { InteractiveWebMap } from '@components/common';
 import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -18,7 +20,10 @@ import { getPakistanTodayString } from '@utils/dateHelpers';
 
 TaskManager.defineTask('BACKGROUND_LOCATION_TASK', async ({ data, error }: any) => {
   if (error) {
-    console.error('Background location task error:', error);
+    // Suppress permission errors silently (e.g., Expo Go limitation)
+    if ((error as any)?.code !== 'permission-denied') {
+      console.error('Background location task error:', error);
+    }
     return;
   }
   if (data) {
@@ -40,8 +45,11 @@ TaskManager.defineTask('BACKGROUND_LOCATION_TASK', async ({ data, error }: any) 
           updatedAt: serverTimestamp()
         }, { merge: true });
       }
-    } catch (err) {
-      console.error('Error in background location task:', err);
+    } catch (err: any) {
+      // Suppress Firebase auth/permission errors (background context has no auth session)
+      if (err?.code !== 'permission-denied') {
+        console.error('Background location task error:', err);
+      }
     }
   }
 });
@@ -61,6 +69,7 @@ export const ActiveRideScreen: React.FC<any> = ({ route, navigation }) => {
 
   const locationSubscriber = useRef<Location.LocationSubscription | null>(null);
   const mapRef = useRef<MapView | null>(null);
+  const [useDevWebMap, setUseDevWebMap] = useState(SHOULD_USE_DEV_WEB_MAP);
 
   useFocusEffect(
     useCallback(() => {
@@ -245,37 +254,65 @@ export const ActiveRideScreen: React.FC<any> = ({ route, navigation }) => {
           return;
         }
 
-        let { status: backgroundStatus } = await Location.getBackgroundPermissionsAsync();
-        if (backgroundStatus !== 'granted') {
-          await Location.requestBackgroundPermissionsAsync();
-        }
-
-        // 6. Start Location Watcher
+        // 6. Store ride/driver IDs for background task
         if (currentUser?.uid && rideId) {
           await AsyncStorage.setItem('active_ride_id', rideId);
           await AsyncStorage.setItem('active_driver_id', currentUser.uid);
         }
 
-        await Location.startLocationUpdatesAsync('BACKGROUND_LOCATION_TASK', {
-          accuracy: Location.Accuracy.High,
-          timeInterval: 3000,
-          distanceInterval: 5,
-          showsBackgroundLocationIndicator: true,
-          foregroundService: {
-            notificationTitle: "Tracking Active",
-            notificationBody: "Broadcasting location to students"
+        // 7. Start background location task ONLY if supported (not in Expo Go on Android)
+        const isBackgroundAvailable = await Location.isBackgroundLocationAvailableAsync().catch(() => false);
+        if (isBackgroundAvailable) {
+          const { status: backgroundStatus } = await Location.getBackgroundPermissionsAsync();
+          if (backgroundStatus !== 'granted') {
+            await Location.requestBackgroundPermissionsAsync();
           }
-        });
+          try {
+            await Location.startLocationUpdatesAsync('BACKGROUND_LOCATION_TASK', {
+              accuracy: Location.Accuracy.High,
+              timeInterval: 3000,
+              distanceInterval: 5,
+              showsBackgroundLocationIndicator: true,
+              foregroundService: {
+                notificationTitle: "Tracking Active",
+                notificationBody: "Broadcasting location to students"
+              }
+            });
+          } catch {
+            // Failed to start background task — foreground watcher will handle location updates
+          }
+        }
 
-        // Keep local watcher just for the map UI
+        // 8. Foreground watcher — always runs, updates map UI AND pushes live location
+        //    (acts as fallback when background task is unavailable, e.g. Expo Go)
         locationSubscriber.current = await Location.watchPositionAsync(
           {
             accuracy: Location.Accuracy.High,
             timeInterval: 3000,
             distanceInterval: 5,
           },
-          (location) => {
-            if (isMounted) setDriverLocation(location.coords);
+          async (location) => {
+            if (!isMounted) return;
+            setDriverLocation(location.coords);
+
+            // Push live location directly from foreground as a fallback
+            const storedRideId = await AsyncStorage.getItem('active_ride_id');
+            const storedDriverId = await AsyncStorage.getItem('active_driver_id');
+            if (storedRideId && storedDriverId) {
+              try {
+                await setDoc(doc(db, COLLECTIONS.LIVE_LOCATIONS, storedRideId), {
+                  driverId: storedDriverId,
+                  rideId: storedRideId,
+                  latitude: location.coords.latitude,
+                  longitude: location.coords.longitude,
+                  heading: location.coords.heading,
+                  speed: location.coords.speed,
+                  updatedAt: serverTimestamp()
+                }, { merge: true });
+              } catch {
+                // Ignore individual write failures (network, auth)
+              }
+            }
           }
         );
       } catch {
@@ -291,6 +328,14 @@ export const ActiveRideScreen: React.FC<any> = ({ route, navigation }) => {
         locationSubscriber.current.remove();
         locationSubscriber.current = null;
       }
+      // Stop background location task on unmount (in case driver navigates away without ending the ride)
+      Location.hasStartedLocationUpdatesAsync('BACKGROUND_LOCATION_TASK')
+        .then((started) => {
+          if (started) {
+            Location.stopLocationUpdatesAsync('BACKGROUND_LOCATION_TASK').catch(() => {});
+          }
+        })
+        .catch(() => {});
       if (availCleanupRef.current) {
         availCleanupRef.current();
       }
@@ -354,7 +399,11 @@ export const ActiveRideScreen: React.FC<any> = ({ route, navigation }) => {
                 locationSubscriber.current.remove();
                 locationSubscriber.current = null;
               }
-              await Location.stopLocationUpdatesAsync('BACKGROUND_LOCATION_TASK');
+              await Location.hasStartedLocationUpdatesAsync('BACKGROUND_LOCATION_TASK')
+                .then((started) => {
+                  if (started) return Location.stopLocationUpdatesAsync('BACKGROUND_LOCATION_TASK');
+                })
+                .catch(() => {});
               await AsyncStorage.removeItem('active_ride_id');
               await AsyncStorage.removeItem('active_driver_id');
 
@@ -469,58 +518,90 @@ export const ActiveRideScreen: React.FC<any> = ({ route, navigation }) => {
 
   return (
     <View style={styles.mapContainer}>
-      <MapView
-        ref={mapRef}
-        provider={PROVIDER_GOOGLE}
-        mapType="standard"
-        style={styles.map}
-        initialRegion={{
-          latitude: 33.6844, // Default Fallback (Islamabad/Target location)
-          longitude: 73.0479,
-          latitudeDelta: 0.05,
-          longitudeDelta: 0.05,
-        }}
-        region={getMapRegion()}
-      >
-        <UrlTile maximumZ={19} urlTemplate="https://a.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png" />
-        {/* Driver Marker — Custom bus icon */}
-        {driverLocation && (
-          <Marker
-            coordinate={{ latitude: driverLocation.latitude, longitude: driverLocation.longitude }}
-            title="Driver"
-          >
-            <View style={styles.driverMarkerContainer}>
-              <MaterialCommunityIcons name="bus" size={20} color="white" />
-            </View>
-          </Marker>
-        )}
-
-        {/* Stop Markers — Numbered circles */}
-        {stops
-          .filter((s: any) => s.coordinates)
-          .sort((a: any, b: any) => a.order - b.order)
-          .map((stop: any, i: number) => (
+      {useDevWebMap ? (
+        <InteractiveWebMap
+          initialRegion={getMapRegion()}
+          driverLocation={
+            driverLocation
+              ? { latitude: driverLocation.latitude, longitude: driverLocation.longitude }
+              : null
+          }
+          stops={stops
+            .filter((s: any) => s.coordinates)
+            .sort((a: any, b: any) => a.order - b.order)
+            .map((stop: any, i: number) => ({
+              latitude: stop.coordinates.latitude,
+              longitude: stop.coordinates.longitude,
+              stopName: stop.stopName,
+              order: i + 1,
+            }))}
+          polylineCoordinates={stopCoordinates}
+          style={styles.map}
+          onToggleNative={() => setUseDevWebMap(false)}
+        />
+      ) : (
+        <MapView
+          ref={mapRef}
+          provider={MAP_PROVIDER}
+          mapType="standard"
+          style={styles.map}
+          initialRegion={getMapRegion()}
+          loadingEnabled={true}
+          loadingIndicatorColor={COLORS.primary}
+          loadingBackgroundColor="#FFFFFF"
+          showsCompass={true}
+        >
+          {/* Driver Marker — Custom bus icon */}
+          {driverLocation && (
             <Marker
-              key={i}
-              coordinate={{ latitude: stop.coordinates.latitude, longitude: stop.coordinates.longitude }}
-              title={stop.stopName}
+              coordinate={{ latitude: driverLocation.latitude, longitude: driverLocation.longitude }}
+              title="Driver"
             >
-              <View style={styles.stopMarker}>
-                <Text style={styles.stopMarkerText}>{i + 1}</Text>
+              <View style={styles.driverMarkerContainer}>
+                <MaterialCommunityIcons name="bus" size={20} color="white" />
               </View>
             </Marker>
-          ))
-        }
+          )}
 
-        {/* Polyline through stops */}
-        {stopCoordinates.length > 1 && (
-          <Polyline
-            coordinates={stopCoordinates}
-            strokeColor={COLORS.primary}
-            strokeWidth={4}
-          />
-        )}
-      </MapView>
+          {/* Stop Markers — Numbered circles */}
+          {stops
+            .filter((s: any) => s.coordinates)
+            .sort((a: any, b: any) => a.order - b.order)
+            .map((stop: any, i: number) => (
+              <Marker
+                key={i}
+                coordinate={{ latitude: stop.coordinates.latitude, longitude: stop.coordinates.longitude }}
+                title={stop.stopName}
+              >
+                <View style={styles.stopMarker}>
+                  <Text style={styles.stopMarkerText}>{i + 1}</Text>
+                </View>
+              </Marker>
+            ))
+          }
+
+          {/* Polyline through stops */}
+          {stopCoordinates.length > 1 && (
+            <Polyline
+              coordinates={stopCoordinates}
+              strokeColor={COLORS.primary}
+              strokeWidth={4}
+            />
+          )}
+        </MapView>
+      )}
+
+      {/* Floating dev switch back button when viewing native map in dev mode */}
+      {!useDevWebMap && __DEV__ && (
+        <TouchableOpacity
+          style={styles.devFloatingBtn}
+          onPress={() => setUseDevWebMap(true)}
+          activeOpacity={0.8}
+        >
+          <MaterialCommunityIcons name="web" size={14} color="#1A3C5E" />
+          <Text style={styles.devFloatingBtnText}>Switch to Web Map (Dev)</Text>
+        </TouchableOpacity>
+      )}
 
       {/* Bottom Panel */}
       <View style={styles.bottomPanel}>
@@ -635,11 +716,12 @@ const styles = StyleSheet.create({
     flex: 1,
     width: '100%',
     height: '100%',
+    backgroundColor: '#FFFFFF',
   },
   loadingContainer: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: COLORS.background },
   loadingText: { fontSize: 16, color: COLORS.textSecondary, marginTop: 12 },
   map: {
-    position: 'absolute', top: 0, left: 0, right: 0, bottom: 0,
+    ...StyleSheet.absoluteFillObject,
   },
   driverMarkerContainer: {
     backgroundColor: COLORS.primary,
@@ -838,6 +920,31 @@ const styles = StyleSheet.create({
     color: 'white',
     fontSize: 14,
     fontWeight: '600',
+  },
+  devFloatingBtn: {
+    position: 'absolute',
+    top: 14,
+    right: 14,
+    backgroundColor: '#FFFFFF',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#1A3C5E',
+    elevation: 4,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.25,
+    shadowRadius: 3,
+    zIndex: 999,
+  },
+  devFloatingBtnText: {
+    color: '#1A3C5E',
+    fontSize: 11,
+    fontWeight: 'bold',
   },
 });
 

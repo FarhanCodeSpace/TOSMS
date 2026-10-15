@@ -9,7 +9,10 @@
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": false,
-      "bundleIdentifier": "com.tosms.app"
+      "bundleIdentifier": "com.tosms.app",
+      "config": {
+        "googleMapsApiKey": "AIzaSyDKglHa4mXHNoSAyMUA8bn2CwbITJpNbps"
+      }
     },
     "android": {
       "package": "com.tosms.app",
@@ -22,7 +25,7 @@
       "predictiveBackGestureEnabled": false,
       "config": {
         "googleMaps": {
-          "apiKey": "YOUR_EXPO_PUBLIC_GOOGLE_MAPS_API_KEY_OR_HARDCODED_KEY"
+          "apiKey": "AIzaSyDKglHa4mXHNoSAyMUA8bn2CwbITJpNbps"
         }
       }
     },

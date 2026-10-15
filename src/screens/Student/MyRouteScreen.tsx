@@ -14,7 +14,9 @@ import { getAuth } from "firebase/auth";
 import { useFocusEffect } from "@react-navigation/native";
 import { useAuth } from '@hooks/useAuth';
 import { COLORS, SPACING } from '@constants/theme';
-import MapView, { Marker, Polyline, UrlTile } from 'react-native-maps';
+import MapView, { Marker, Polyline, PROVIDER_GOOGLE } from 'react-native-maps';
+import { MAP_PROVIDER, SHOULD_USE_DEV_WEB_MAP } from '@constants/maps';
+import { InteractiveWebMap } from '@components/common';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { Route, User, RideStop } from '../../types';
 import { format } from 'date-fns';
@@ -49,6 +51,7 @@ const MyRouteScreen: React.FC<MyRouteScreenProps> = ({ navigation }) => {
   const [globalFee, setGlobalFee] = useState<number>(0);
   const [isLoading, setIsLoading] = useState(true);
   const [availableCount, setAvailableCount] = useState(0);
+  const [useDevWebMap, setUseDevWebMap] = useState(SHOULD_USE_DEV_WEB_MAP);
 
   useFocusEffect(
     useCallback(() => {
@@ -235,38 +238,67 @@ const MyRouteScreen: React.FC<MyRouteScreenProps> = ({ navigation }) => {
         {/* ── Map Section ── */}
         {route.stops && route.stops.length > 0 && (
           <View style={styles.mapCard}>
-            <MapView
-              ref={mapRef}
-              mapType="standard"
-              style={styles.map}
-              initialRegion={{
-                latitude: 33.6844,
-                longitude: 73.0479,
-                latitudeDelta: 0.05,
-                longitudeDelta: 0.05,
-              }}
-              onLayout={fitMapToMarkers}
-              scrollEnabled={false}
-              zoomEnabled={false}
-            >
-              <UrlTile maximumZ={19} urlTemplate="https://a.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png" />
-              {route.stops.map((stop: RideStop, index: number) => (
-                <Marker
-                  key={`stop-${index}`}
-                  coordinate={stop.coordinates as import('react-native-maps').LatLng}
-                >
-                  <View style={styles.customMarker}>
-                    <Text style={styles.markerIndex}>{stop.order}</Text>
-                  </View>
-                </Marker>
-              ))}
-              
-              <Polyline
-                coordinates={route.stops.map((s: RideStop) => s.coordinates as import('react-native-maps').LatLng)}
-                strokeColor={COLORS.primary}
-                strokeWidth={3}
+            {useDevWebMap ? (
+              <InteractiveWebMap
+                compact={true}
+                stops={route.stops.map((s: RideStop) => ({
+                  coordinates: s.coordinates,
+                  stopName: s.stopName,
+                  order: s.order,
+                }))}
+                polylineCoordinates={route.stops
+                  .map((s: RideStop) => s.coordinates)
+                  .filter((c): c is { latitude: number; longitude: number } => Boolean(c))}
+                style={styles.map}
+                onToggleNative={() => setUseDevWebMap(false)}
               />
-            </MapView>
+            ) : (
+              <MapView
+                ref={mapRef}
+                provider={MAP_PROVIDER}
+                mapType="standard"
+                style={styles.map}
+                initialRegion={{
+                  latitude: 33.6844,
+                  longitude: 73.0479,
+                  latitudeDelta: 0.05,
+                  longitudeDelta: 0.05,
+                }}
+                loadingEnabled={true}
+                loadingIndicatorColor={COLORS.primary}
+                loadingBackgroundColor="#FFFFFF"
+                onLayout={fitMapToMarkers}
+                scrollEnabled={false}
+                zoomEnabled={false}
+              >
+                {route.stops.map((stop: RideStop, index: number) => (
+                  <Marker
+                    key={`stop-${index}`}
+                    coordinate={stop.coordinates as import('react-native-maps').LatLng}
+                  >
+                    <View style={styles.customMarker}>
+                      <Text style={styles.markerIndex}>{stop.order}</Text>
+                    </View>
+                  </Marker>
+                ))}
+                
+                <Polyline
+                  coordinates={route.stops.map((s: RideStop) => s.coordinates as import('react-native-maps').LatLng)}
+                  strokeColor={COLORS.primary}
+                  strokeWidth={3}
+                />
+              </MapView>
+            )}
+
+            {!useDevWebMap && __DEV__ && (
+              <TouchableOpacity
+                style={styles.devCardToggleBtn}
+                onPress={() => setUseDevWebMap(true)}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.devCardToggleBtnText}>🌐 Web Map</Text>
+              </TouchableOpacity>
+            )}
           </View>
         )}
 
@@ -417,8 +449,8 @@ const styles = StyleSheet.create({
   emptyContainer: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 40 },
   emptyTitle: { fontSize: 20, fontWeight: '700', color: COLORS.text, marginTop: 16 },
   emptySub: { fontSize: 14, color: COLORS.textSecondary, textAlign: 'center', marginTop: 8 },
-  mapCard: { height: 180, margin: 16, borderRadius: 16, overflow: 'hidden', backgroundColor: '#E5E7EB', elevation: 2, shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.1, shadowRadius: 4 },
-  map: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: '#f1f5f9' },
+  mapCard: { height: 180, margin: 16, borderRadius: 16, overflow: 'hidden', backgroundColor: '#FFFFFF', elevation: 2, shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.1, shadowRadius: 4 },
+  map: { ...StyleSheet.absoluteFillObject },
   customMarker: { backgroundColor: COLORS.primary, width: 22, height: 22, borderRadius: 11, borderWidth: 2, borderColor: 'white', justifyContent: 'center', alignItems: 'center' },
   markerIndex: { color: 'white', fontSize: 9, fontWeight: 'bold' },
   section: { paddingHorizontal: 20, marginTop: 20 },
@@ -461,6 +493,28 @@ const styles = StyleSheet.create({
   presenceTotal: { fontSize: 14, color: COLORS.textSecondary, fontWeight: 'normal' },
   presenceSub: { fontSize: 12, color: '#16A34A', marginTop: 2 },
   lastSection: { paddingBottom: 50 },
+  devCardToggleBtn: {
+    position: 'absolute',
+    top: 8,
+    right: 8,
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: '#1A3C5E',
+    elevation: 3,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.2,
+    shadowRadius: 2,
+    zIndex: 999,
+  },
+  devCardToggleBtnText: {
+    color: '#1A3C5E',
+    fontSize: 10,
+    fontWeight: '600',
+  },
 });
 
 export default MyRouteScreen;

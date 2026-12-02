@@ -1,11 +1,17 @@
-import * as Device from "expo-device";
 import Constants from "expo-constants";
 import { Platform } from "react-native";
 import { doc, updateDoc } from "firebase/firestore";
 import { db } from "../config/firebase";
 import { COLLECTIONS } from "../config/firebaseCollections";
 
-// Lazy-load notifications to avoid crashes on unsupported environments
+// Lazy-load Device & notifications to avoid crashes on unsupported environments
+let Device: any = null;
+try {
+  Device = require("expo-device");
+} catch (e) {
+  console.warn("Failed to load expo-device:", e);
+}
+
 let Notifications: any = null;
 try {
   Notifications = require("expo-notifications");
@@ -22,17 +28,13 @@ export function arePushNotificationsSupported(): boolean {
   // Check if running in Expo Go on Android (SDK 53+ doesn't support remote notifications)
   if (Platform.OS === "android") {
     if (
-      Constants.executionEnvironment === "storeClient" || 
+      Constants.executionEnvironment === "storeClient" ||
       Constants.appOwnership === "expo"
     ) {
       return false;
     }
 
-    // Double check if the native module is available
     try {
-      // Accessing a method should be safe if we're just checking for its existence
-      // but in some cases, even the property access triggers the error.
-      // So we use a try-catch.
       if (!Notifications.getPermissionsAsync) {
         return false;
       }
@@ -49,7 +51,6 @@ export function arePushNotificationsSupported(): boolean {
 export async function registerForPushNotifications(
   uid: string,
 ): Promise<string | undefined> {
-  // Check if supported
   if (!arePushNotificationsSupported()) {
     console.warn(
       "Push notifications are not supported in Expo Go on Android (SDK 53+). Please use a Development Build.",
@@ -57,7 +58,7 @@ export async function registerForPushNotifications(
     return;
   }
 
-  if (!Device.isDevice) {
+  if (Device && Device.isDevice === false) {
     console.warn("Must use physical device for Push Notifications");
     return;
   }
@@ -85,7 +86,6 @@ export async function registerForPushNotifications(
     const token = (await Notifications.getExpoPushTokenAsync({ projectId }))
       .data;
 
-    // Save token to Firestore
     const userRef = doc(db, COLLECTIONS.USERS, uid);
     await updateDoc(userRef, {
       expoPushToken: token,
@@ -114,21 +114,18 @@ export function setupNotificationListeners(
   navigationRef: any,
   setNotification: (notification: any) => void,
 ) {
-  // Check if supported
   if (!arePushNotificationsSupported()) {
     return () => {};
   }
 
-  // Listener for when a notification is received while the app is foregrounded
   const notificationListener = Notifications.addNotificationReceivedListener(
-    (notification) => {
+    (notification: any) => {
       setNotification(notification);
     },
   );
 
-  // Listener for when a user interacts with a notification
   const responseListener =
-    Notifications.addNotificationResponseReceivedListener((response) => {
+    Notifications.addNotificationResponseReceivedListener((response: any) => {
       const data = response.notification.request.content.data;
       const type = data?.type;
 
@@ -153,13 +150,12 @@ export function setupNotificationListeners(
           }
           break;
         case "ride_started":
-          navigationRef.navigate("RidesTab", { 
-            screen: "TrackRide", 
-            params: { rideId: data.rideId } 
+          navigationRef.navigate("RidesTab", {
+            screen: "TrackRide",
+            params: { rideId: data.rideId },
           });
           break;
         case "early_ride_request":
-          // Driver: open Home where the Early Ride Requests section is visible.
           if (data.role === "driver") {
             navigationRef.navigate("DriverHome");
           }
@@ -173,7 +169,20 @@ export function setupNotificationListeners(
     });
 
   return () => {
-    Notifications.removeNotificationSubscription(notificationListener);
-    Notifications.removeNotificationSubscription(responseListener);
+    try {
+      if (typeof notificationListener?.remove === "function") {
+        notificationListener.remove();
+      } else if (typeof Notifications?.removeNotificationSubscription === "function") {
+        Notifications.removeNotificationSubscription(notificationListener);
+      }
+
+      if (typeof responseListener?.remove === "function") {
+        responseListener.remove();
+      } else if (typeof Notifications?.removeNotificationSubscription === "function") {
+        Notifications.removeNotificationSubscription(responseListener);
+      }
+    } catch {
+      // Ignore cleanup errors on unsupported environments
+    }
   };
 }

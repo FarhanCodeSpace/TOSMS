@@ -7,11 +7,6 @@ import { DriverNavigator } from "./DriverNavigator";
 import { DriverProfileSetupScreen, StudentProfileSetupScreen } from "@screens/Auth";
 import { PendingApprovalScreen } from "@screens/Shared";
 import { COLORS } from "@constants/theme";
-import {
-  registerForPushNotifications,
-  setupNotificationListeners,
-  arePushNotificationsSupported,
-} from "../services/notificationService";
 import { onAuthStateChanged } from "firebase/auth";
 import { auth } from "@config/firebase";
 import InAppNotificationBanner from "../components/common/InAppNotificationBanner";
@@ -22,19 +17,37 @@ export const RootNavigator = () => {
   const [notification, setNotification] = useState<any>(null);
 
   useEffect(() => {
-    if (
-      isAuthenticated &&
-      currentUser?.uid &&
-      arePushNotificationsSupported()
-    ) {
-      registerForPushNotifications(currentUser.uid);
+    let cleanup: (() => void) | undefined;
 
-      const cleanup = setupNotificationListeners(navigationRef, (notif) => {
-        setNotification(notif);
-      });
+    try {
+      if (isAuthenticated && currentUser?.uid) {
+        const notifService = require("../services/notificationService");
+        if (
+          typeof notifService?.arePushNotificationsSupported === "function" &&
+          notifService.arePushNotificationsSupported()
+        ) {
+          Promise.resolve(
+            notifService.registerForPushNotifications(currentUser.uid)
+          ).catch(() => {});
 
-      return () => cleanup();
+          const listenerCleanup = notifService.setupNotificationListeners?.(
+            navigationRef,
+            (notif: any) => setNotification(notif)
+          );
+          if (typeof listenerCleanup === "function") {
+            cleanup = listenerCleanup;
+          }
+        }
+      }
+    } catch {
+      // Safely skip notification setup if unsupported in Expo Go
     }
+
+    return () => {
+      if (typeof cleanup === "function") {
+        cleanup();
+      }
+    };
   }, [isAuthenticated, currentUser?.uid]);
 
   // Handle global auth state changes

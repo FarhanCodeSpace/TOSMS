@@ -149,6 +149,11 @@ export const InteractiveWebMap: React.FC<InteractiveWebMapProps> = ({
   );
 };
 
+// Free Carto Basemaps key (non-commercial tier). Without it tiles show an
+// "API key required" watermark.
+const CARTO_KEY = process.env.EXPO_PUBLIC_CARTO_KEY;
+const CARTO_KEY_QUERY = CARTO_KEY ? `?key=${encodeURIComponent(CARTO_KEY)}` : '';
+
 function buildHtml(lat: number, lng: number): string {
   return `<!DOCTYPE html>
 <html>
@@ -178,9 +183,9 @@ function buildHtml(lat: number, lng: number): string {
   <script>
     var map = L.map('map', { zoomControl: true }).setView([${lat}, ${lng}], 14);
     // Carto basemap (OpenStreetMap data). tile.openstreetmap.org blocks app WebViews.
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-      maxZoom: 19, subdomains: 'abcd',
-      attribution: '&copy; OpenStreetMap &copy; CARTO'
+    L.tileLayer('https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png${CARTO_KEY_QUERY}', {
+      maxZoom: 19,
+      attribution: '&copy; OpenStreetMap contributors &copy; CARTO'
     }).addTo(map);
     map.attributionControl.setPrefix(false);
 

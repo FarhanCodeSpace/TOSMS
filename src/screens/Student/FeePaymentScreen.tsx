@@ -68,6 +68,15 @@ const FeePaymentScreen: React.FC<FeePaymentScreenProps> = ({ navigation }) => {
   const currentMonthDisplay = format(new Date(), 'MMMM yyyy');
   const paymentApiUrl = process.env.EXPO_PUBLIC_PAYMENT_API_URL || 'http://localhost:3000';
 
+  // Once the server marks this month paid, close the checkout browser so the
+  // student lands back in the app. iOS supports this; on Android it throws
+  // and the checkout page's "Return to TOSMS app" button does the job.
+  useEffect(() => {
+    if (submitting && paymentStatus?.paymentStatus === 'verified') {
+      WebBrowser.dismissBrowser().catch(() => {});
+    }
+  }, [submitting, paymentStatus?.paymentStatus]);
+
   useEffect(() => {
     const cleanup = fetchData();
     return () => {

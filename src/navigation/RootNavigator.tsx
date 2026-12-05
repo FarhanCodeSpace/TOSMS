@@ -10,6 +10,7 @@ import { COLORS } from "@constants/theme";
 import { onAuthStateChanged } from "firebase/auth";
 import { auth } from "@config/firebase";
 import InAppNotificationBanner from "../components/common/InAppNotificationBanner";
+import { SosLayer } from "../components/common/SosLayer";
 import { navigationRef } from "./navigationRef";
 
 export const RootNavigator = () => {
@@ -102,9 +103,17 @@ export const RootNavigator = () => {
     return <AuthNavigator key="fallback" />;
   };
 
+  // SOS is available once the user is inside the main app (approved, profile done).
+  const showSos =
+    isAuthenticated &&
+    !!currentUser?.profileComplete &&
+    currentUser?.approved === true &&
+    (currentUser.role === "student" || currentUser.role === "driver");
+
   return (
     <>
       {renderContent()}
+      {showSos && <SosLayer />}
       <InAppNotificationBanner
         notification={notification}
         onDismiss={() => setNotification(null)}

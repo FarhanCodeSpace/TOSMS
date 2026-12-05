@@ -12,6 +12,7 @@ export const COLLECTIONS = {
   CHALLANS: "challans",
   EARLY_RIDE_REQUESTS: "earlyRideRequests",
   EXEMPTIONS: "exemptions",
+  SOS_ALERTS: "sosAlerts",
 } as const;
 
 export type CollectionKey = keyof typeof COLLECTIONS;

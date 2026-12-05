@@ -405,6 +405,38 @@ service cloud.firestore {
 
 
     // =========================================================
+    // SOS ALERTS
+    // =========================================================
+    // Any signed-in student/driver can raise an SOS for their routes;
+    // every signed-in user can read (route members filter by routeIds).
+    // Only the sender or an admin can resolve it, and only the
+    // resolution fields may change.
+    // ponytail: route membership isn't checked on create (would need a
+    // get() per route); add it if false alarms on other routes happen.
+
+    match /sosAlerts/{alertId} {
+
+      allow read: if isAuthenticated();
+
+      allow create: if
+        (isStudent() || isDriver())
+        && request.resource.data.raisedBy == request.auth.uid
+        && request.resource.data.status == 'active'
+        && request.resource.data.routeIds is list
+        && request.resource.data.routeIds.size() > 0
+        && request.resource.data.routeIds.size() <= 30;
+
+      allow update: if
+        (isAdmin() || resource.data.raisedBy == request.auth.uid)
+        && request.resource.data.status == 'resolved'
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status', 'resolvedAt', 'resolvedBy', 'resolvedByName']);
+
+      allow delete: if isAdmin();
+    }
+
+
+    // =========================================================
     // LIVE LOCATIONS
     // =========================================================
 

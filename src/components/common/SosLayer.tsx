@@ -34,6 +34,10 @@ function useMyRouteIds(user: any): string[] {
   }, [isStudent, studentRouteIds, user?.assignedRouteIds, user?.routeId]);
 }
 
+/** Pakistan police helpline, pre-filled in the dialer after an SOS. */
+const POLICE_HELPLINE = '15';
+const openPoliceDialer = () => Linking.openURL(`tel:${POLICE_HELPLINE}`).catch(() => {});
+
 function timeAgo(alert: SosAlert): string {
   const ms = alert.createdAt?.toMillis?.();
   if (!ms) return 'just now';
@@ -69,7 +73,8 @@ export const SosLayer: React.FC = () => {
 
   const confirmSos = () => {
     if (routeIds.length === 0) {
-      Alert.alert('No route', 'You are not assigned to a route yet, so there is no one to alert. Contact the admin.');
+      Alert.alert('No route', 'You are not assigned to a route yet, so there is no one to alert. Opening the police helpline (15).');
+      openPoliceDialer();
       return;
     }
     Alert.alert(
@@ -98,6 +103,8 @@ export const SosLayer: React.FC = () => {
               Alert.alert('SOS failed', 'Could not send the alert. Check your internet and try again, or call for help directly.');
             } finally {
               setSending(false);
+              // Sent or not, put the police helpline in the dialer.
+              openPoliceDialer();
             }
           },
         },

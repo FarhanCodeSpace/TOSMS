@@ -13,8 +13,6 @@ import { getAuth } from 'firebase/auth';
 import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '@hooks/useAuth';
 import { COLORS, SPACING } from '@constants/theme';
-import MapView, { Marker, Polyline, PROVIDER_GOOGLE } from 'react-native-maps';
-import { MAP_PROVIDER, SHOULD_USE_DEV_WEB_MAP } from '@constants/maps';
 import { InteractiveWebMap } from '@components/common';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { getDriverRouteQueries } from "@utils/driverRoutes";
@@ -44,7 +42,6 @@ const EmptyState = () => (
 
 export const DriverMyRouteScreen: React.FC<DriverMyRouteScreenProps> = ({ navigation }) => {
   const { currentUser } = useAuth();
-  const mapRef = useRef<MapView>(null);
   
   const [routes, setRoutes] = useState<(Route & { routeId: string })[]>([]);
   const [selectedRouteId, setSelectedRouteId] = useState<string | null>(null);
@@ -54,7 +51,6 @@ export const DriverMyRouteScreen: React.FC<DriverMyRouteScreenProps> = ({ naviga
   const [baseStudents, setBaseStudents] = useState<User[]>([]);
   const [students, setStudents] = useState<StudentWithAvailability[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  const [useDevWebMap, setUseDevWebMap] = useState(SHOULD_USE_DEV_WEB_MAP);
 
   useEffect(() => {
     if (!currentUser?.uid) return;
@@ -187,15 +183,6 @@ export const DriverMyRouteScreen: React.FC<DriverMyRouteScreenProps> = ({ naviga
     }, [baseStudents])
   );
 
-  const fitMapToMarkers = () => {
-    if (mapRef.current && route?.stops && route.stops.length > 0) {
-      const coords = route.stops.map(s => s.coordinates);
-      mapRef.current.fitToCoordinates(coords, {
-        edgePadding: { top: 60, right: 60, bottom: 60, left: 60 },
-        animated: true,
-      });
-    }
-  };
 
   if (isLoading) {
     return <LoadingSpinner />;
@@ -250,8 +237,7 @@ export const DriverMyRouteScreen: React.FC<DriverMyRouteScreenProps> = ({ naviga
         {/* ── Map Section ── */}
         {route.stops && route.stops.length > 0 && (
           <View style={styles.mapCard}>
-            {useDevWebMap ? (
-              <InteractiveWebMap
+            <InteractiveWebMap
                 compact={true}
                 stops={route.stops.map((s: RideStop) => ({
                   coordinates: s.coordinates,
@@ -262,55 +248,9 @@ export const DriverMyRouteScreen: React.FC<DriverMyRouteScreenProps> = ({ naviga
                   .map((s: RideStop) => s.coordinates)
                   .filter((c): c is { latitude: number; longitude: number } => Boolean(c))}
                 style={styles.map}
-                onToggleNative={() => setUseDevWebMap(false)}
-              />
-            ) : (
-              <MapView
-                ref={mapRef}
-                provider={MAP_PROVIDER}
-                mapType="standard"
-                style={styles.map}
-                initialRegion={{
-                  latitude: 33.6844,
-                  longitude: 73.0479,
-                  latitudeDelta: 0.05,
-                  longitudeDelta: 0.05,
-                }}
-                loadingEnabled={true}
-                loadingIndicatorColor={COLORS.primary}
-                loadingBackgroundColor="#FFFFFF"
-                onLayout={fitMapToMarkers}
-                scrollEnabled={false}
-                zoomEnabled={false}
-              >
-                {route.stops.map((stop: RideStop, index: number) => (
-                  <Marker
-                    key={`stop-${index}`}
-                    coordinate={stop.coordinates as import('react-native-maps').LatLng}
-                  >
-                    <View style={styles.customMarker}>
-                      <Text style={styles.markerIndex}>{stop.order}</Text>
-                    </View>
-                  </Marker>
-                ))}
                 
-                <Polyline
-                  coordinates={route.stops.map((s: RideStop) => s.coordinates as import('react-native-maps').LatLng)}
-                  strokeColor={COLORS.primary}
-                  strokeWidth={3}
-                />
-              </MapView>
-            )}
+              />
 
-            {!useDevWebMap && __DEV__ && (
-              <TouchableOpacity
-                style={styles.devCardToggleBtn}
-                onPress={() => setUseDevWebMap(true)}
-                activeOpacity={0.8}
-              >
-                <Text style={styles.devCardToggleBtnText}>🌐 Web Map</Text>
-              </TouchableOpacity>
-            )}
           </View>
         )}
 

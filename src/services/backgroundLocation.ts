@@ -45,6 +45,9 @@ TaskManager.defineTask<{ locations: Location.LocationObject[] }>(
           driverId,
           rideId,
           location: { latitude: coords.latitude, longitude: coords.longitude },
+          // Flat copies: student app reads these, admin reads `location`.
+          latitude: coords.latitude,
+          longitude: coords.longitude,
           heading: coords.heading ?? 0,
           speed: Math.round(Math.max(0, (coords.speed ?? 0) * MPS_TO_KMH) * 10) / 10,
           updatedAt: serverTimestamp(),

@@ -9,10 +9,7 @@
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": false,
-      "bundleIdentifier": "com.tosms.app",
-      "config": {
-        "googleMapsApiKey": "AIzaSyDKglHa4mXHNoSAyMUA8bn2CwbITJpNbps"
-      }
+      "bundleIdentifier": "com.tosms.app"
     },
     "android": {
       "package": "com.tosms.app",
@@ -22,12 +19,7 @@
         "backgroundColor": "#1A3C5E"
       },
       "softwareKeyboardLayoutMode": "pan",
-      "predictiveBackGestureEnabled": false,
-      "config": {
-        "googleMaps": {
-          "apiKey": "AIzaSyDKglHa4mXHNoSAyMUA8bn2CwbITJpNbps"
-        }
-      }
+      "predictiveBackGestureEnabled": false
     },
     "web": {
       "favicon": "./assets/favicon.png"

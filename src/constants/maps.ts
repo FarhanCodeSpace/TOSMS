@@ -1,25 +1,11 @@
 import Constants from 'expo-constants';
 import { Linking } from 'react-native';
-import { PROVIDER_GOOGLE } from 'react-native-maps';
 
 export const isExpoGo = Constants.executionEnvironment === 'storeClient';
 
 /**
- * In native builds (expo run:android / EAS Build), use PROVIDER_GOOGLE with your API key.
- * In Expo Go, PROVIDER_DEFAULT (undefined) is used.
- */
-export const MAP_PROVIDER = isExpoGo ? undefined : PROVIDER_GOOGLE;
-
-/**
- * In development inside Expo Go, native Google Maps shows a blank/white box on Android
- * because Google Maps SDK requires a registered API key in AndroidManifest.xml.
- * SHOULD_USE_DEV_WEB_MAP enables the interactive OpenStreetMap fallback in development.
- * In PRODUCTION (!__DEV__ or native builds), this is ALWAYS FALSE.
- */
-export const SHOULD_USE_DEV_WEB_MAP = __DEV__ && isExpoGo;
-
-/**
- * Helper to launch the official Google Maps app externally
+ * Opens turn-by-turn navigation in the Google Maps app (a plain URL — no API key).
+ * In-app maps use the free InteractiveWebMap (Leaflet + OpenStreetMap).
  */
 export const openInGoogleMaps = (params: {
   latitude: number;

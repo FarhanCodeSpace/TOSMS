@@ -1,8 +1,9 @@
-import React, { useMemo, useRef } from 'react';
-import { StyleSheet, View, Text, TouchableOpacity, Linking, Platform } from 'react-native';
+import React, { useEffect, useMemo, useRef } from 'react';
+import { StyleSheet, View, Text, TouchableOpacity } from 'react-native';
 import { WebView } from 'react-native-webview';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { COLORS } from '@constants/theme';
+import { openInGoogleMaps } from '@constants/maps';
+import { useRoadRoute, LatLng } from '@utils/roadRoute';
 
 export interface WebMapStop {
   stopName?: string;
@@ -19,17 +20,27 @@ export interface InteractiveWebMapProps {
     latitudeDelta?: number;
     longitudeDelta?: number;
   };
-  driverLocation?: { latitude: number; longitude: number } | null;
-  studentLocation?: { latitude: number; longitude: number } | null;
+  driverLocation?: LatLng | null;
+  studentLocation?: LatLng | null;
   stops?: WebMapStop[];
-  polylineCoordinates?: Array<{ latitude: number; longitude: number }>;
+  /** Points the route passes through, in order. Drawn along real roads (OSRM). */
+  polylineCoordinates?: Array<LatLng | null | undefined>;
   style?: any;
   onMapClick?: (lat: number, lng: number) => void;
-  onToggleNative?: () => void;
-  showDevControls?: boolean;
+  /** Keep the map centred on the driver as they move (driver's own screen). */
+  followDriver?: boolean;
+  /** Show a button that opens turn-by-turn navigation in the Google Maps app. */
+  showNavigateButton?: boolean;
   compact?: boolean;
 }
 
+/**
+ * Free map: Leaflet + OpenStreetMap (Carto tiles) inside a WebView.
+ * No API key, works in Expo Go and native builds.
+ *
+ * The HTML page is loaded once; data changes are pushed in with
+ * injectJavaScript so live driver updates don't reload the map.
+ */
 export const InteractiveWebMap: React.FC<InteractiveWebMapProps> = ({
   initialRegion,
   driverLocation,
@@ -38,67 +49,108 @@ export const InteractiveWebMap: React.FC<InteractiveWebMapProps> = ({
   polylineCoordinates = [],
   style,
   onMapClick,
-  onToggleNative,
-  showDevControls = true,
+  followDriver = false,
+  showNavigateButton = false,
   compact = false,
 }) => {
   const webViewRef = useRef<WebView>(null);
+  const loadedRef = useRef(false);
 
-  // Normalize stops
-  const normalizedStops = useMemo(() => {
-    return stops
-      .map((s, index) => {
-        const lat = s.coordinates?.latitude ?? s.latitude;
-        const lng = s.coordinates?.longitude ?? s.longitude;
-        if (lat == null || lng == null) return null;
-        return {
-          lat,
-          lng,
-          name: s.stopName || `Stop ${index + 1}`,
-          order: s.order ?? index + 1,
-        };
-      })
-      .filter((s): s is { lat: number; lng: number; name: string; order: number } => Boolean(s));
-  }, [stops]);
+  const normalizedStops = useMemo(
+    () =>
+      stops
+        .map((s, index) => {
+          const lat = s.coordinates?.latitude ?? s.latitude;
+          const lng = s.coordinates?.longitude ?? s.longitude;
+          if (lat == null || lng == null) return null;
+          return { lat, lng, name: s.stopName || `Stop ${index + 1}`, order: s.order ?? index + 1 };
+        })
+        .filter((s): s is { lat: number; lng: number; name: string; order: number } => Boolean(s)),
+    [stops],
+  );
 
-  // Center coordinate
-  const centerLat = driverLocation?.latitude ?? initialRegion?.latitude ?? (normalizedStops[0]?.lat || 33.6844);
-  const centerLng = driverLocation?.longitude ?? initialRegion?.longitude ?? (normalizedStops[0]?.lng || 73.0479);
+  // Route goes through the explicit polyline points if given, else through the stops.
+  const waypoints = useMemo<LatLng[]>(() => {
+    const explicit = polylineCoordinates.filter((p): p is LatLng => !!p?.latitude && !!p?.longitude);
+    if (explicit.length > 1) return explicit;
+    return normalizedStops.map((s) => ({ latitude: s.lat, longitude: s.lng }));
+  }, [polylineCoordinates, normalizedStops]);
 
-  // Handle opening Google Maps app externally
-  const handleOpenGoogleMaps = () => {
-    let url = '';
-    if (normalizedStops.length > 0 && driverLocation) {
-      const dest = normalizedStops[normalizedStops.length - 1];
-      url = `https://www.google.com/maps/dir/?api=1&origin=${driverLocation.latitude},${driverLocation.longitude}&destination=${dest.lat},${dest.lng}&travelmode=driving`;
-    } else {
-      url = `https://www.google.com/maps/search/?api=1&query=${centerLat},${centerLng}`;
+  const roadRoute = useRoadRoute(waypoints);
+
+  const payload = JSON.stringify({
+    stops: normalizedStops,
+    route: roadRoute.length > 1 ? roadRoute.map((p) => [p.latitude, p.longitude]) : [],
+    driver: driverLocation?.latitude ? [driverLocation.latitude, driverLocation.longitude] : null,
+    student: studentLocation?.latitude ? [studentLocation.latitude, studentLocation.longitude] : null,
+    followDriver,
+  });
+
+  const pushUpdate = () => {
+    if (loadedRef.current) {
+      webViewRef.current?.injectJavaScript(`window.updateMap(${payload}); true;`);
     }
-
-    Linking.canOpenURL(url)
-      .then((supported) => {
-        if (supported) {
-          Linking.openURL(url);
-        } else {
-          Linking.openURL(`https://www.google.com/maps?q=${centerLat},${centerLng}`);
-        }
-      })
-      .catch(() => {
-        Linking.openURL(`https://www.google.com/maps?q=${centerLat},${centerLng}`);
-      });
   };
 
-  // Generate HTML for Leaflet + OpenStreetMap
-  const htmlContent = useMemo(() => {
-    const stopsJson = JSON.stringify(normalizedStops);
-    const polylineJson = JSON.stringify(
-      polylineCoordinates.map((p) => [p.latitude, p.longitude])
-    );
-    const driverJson = JSON.stringify(driverLocation || null);
-    const studentJson = JSON.stringify(studentLocation || null);
+  useEffect(pushUpdate, [payload]);
 
-    return `
-<!DOCTYPE html>
+  // Built once per mount: changing it would reload the WebView.
+  const html = useMemo(() => {
+    const lat = initialRegion?.latitude ?? normalizedStops[0]?.lat ?? 33.6844;
+    const lng = initialRegion?.longitude ?? normalizedStops[0]?.lng ?? 73.0479;
+    return buildHtml(lat, lng);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleNavigate = () => {
+    const dest = normalizedStops[normalizedStops.length - 1];
+    const origin = driverLocation ?? (normalizedStops[0] && { latitude: normalizedStops[0].lat, longitude: normalizedStops[0].lng });
+    if (!origin) return;
+    openInGoogleMaps({
+      latitude: origin.latitude,
+      longitude: origin.longitude,
+      destinationLatitude: dest?.lat,
+      destinationLongitude: dest?.lng,
+    });
+  };
+
+  return (
+    <View style={[styles.container, style]}>
+      <WebView
+        ref={webViewRef}
+        originWhitelist={['*']}
+        source={{ html }}
+        style={styles.webView}
+        javaScriptEnabled
+        domStorageEnabled
+        onLoadEnd={() => {
+          loadedRef.current = true;
+          pushUpdate();
+        }}
+        onMessage={(event) => {
+          try {
+            const data = JSON.parse(event.nativeEvent.data);
+            if (data.type === 'click' && onMapClick) onMapClick(data.latitude, data.longitude);
+          } catch {}
+        }}
+      />
+
+      {showNavigateButton && (
+        <TouchableOpacity
+          style={[styles.navButton, compact && styles.navButtonCompact]}
+          onPress={handleNavigate}
+          activeOpacity={0.85}
+        >
+          <MaterialCommunityIcons name="navigation-variant" size={compact ? 13 : 16} color="white" />
+          <Text style={[styles.navButtonText, compact && { fontSize: 10 }]}>Navigate</Text>
+        </TouchableOpacity>
+      )}
+    </View>
+  );
+};
+
+function buildHtml(lat: number, lng: number): string {
+  return `<!DOCTYPE html>
 <html>
 <head>
   <meta charset="utf-8" />
@@ -106,231 +158,107 @@ export const InteractiveWebMap: React.FC<InteractiveWebMapProps> = ({
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <style>
-    * { box-sizing: border-box; }
-    html, body, #map {
-      height: 100%;
-      width: 100%;
-      margin: 0;
-      padding: 0;
-      background: #eef2f5;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    }
-    .driver-icon {
-      background: #1A3C5E;
-      color: white;
-      border-radius: 50%;
-      width: 36px;
-      height: 36px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 18px;
-      border: 3px solid white;
-      box-shadow: 0 3px 8px rgba(0,0,0,0.35);
-      animation: pulse 2s infinite;
-    }
+    html, body, #map { height: 100%; width: 100%; margin: 0; padding: 0; background: #eef2f5;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    .pin { color: white; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+      border: 2px solid white; box-shadow: 0 2px 6px rgba(0,0,0,0.3); }
+    .driver { background: #1A3C5E; width: 36px; height: 36px; font-size: 18px; border-width: 3px;
+      animation: pulse 2s infinite; }
+    .stop { background: #E63946; width: 28px; height: 28px; font-size: 12px; font-weight: bold; }
+    .student { background: #2A9D8F; width: 30px; height: 30px; font-size: 14px; }
     @keyframes pulse {
-      0% { box-shadow: 0 0 0 0 rgba(26, 60, 94, 0.6); }
-      70% { box-shadow: 0 0 0 10px rgba(26, 60, 94, 0); }
-      100% { box-shadow: 0 0 0 0 rgba(26, 60, 94, 0); }
-    }
-    .stop-icon {
-      background: #E63946;
-      color: white;
-      border-radius: 50%;
-      width: 28px;
-      height: 28px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 12px;
-      font-weight: bold;
-      border: 2px solid white;
-      box-shadow: 0 2px 6px rgba(0,0,0,0.3);
-    }
-    .student-icon {
-      background: #2A9D8F;
-      color: white;
-      border-radius: 50%;
-      width: 30px;
-      height: 30px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 14px;
-      border: 2px solid white;
-      box-shadow: 0 2px 6px rgba(0,0,0,0.3);
+      0% { box-shadow: 0 0 0 0 rgba(26,60,94,0.6); }
+      70% { box-shadow: 0 0 0 10px rgba(26,60,94,0); }
+      100% { box-shadow: 0 0 0 0 rgba(26,60,94,0); }
     }
   </style>
 </head>
 <body>
   <div id="map"></div>
   <script>
-    var center = [${centerLat}, ${centerLng}];
-    var map = L.map('map', {
-      zoomControl: true,
-      attributionControl: false
-    }).setView(center, 14);
-
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19
+    var map = L.map('map', { zoomControl: true }).setView([${lat}, ${lng}], 14);
+    // Carto basemap (OpenStreetMap data). tile.openstreetmap.org blocks app WebViews.
+    L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+      maxZoom: 19, subdomains: 'abcd',
+      attribution: '&copy; OpenStreetMap &copy; CARTO'
     }).addTo(map);
+    map.attributionControl.setPrefix(false);
 
-    var stops = ${stopsJson};
-    var polylineCoords = ${polylineJson};
-    var driverLoc = ${driverJson};
-    var studentLoc = ${studentJson};
-    var bounds = [];
-
-    // Render Stops
-    stops.forEach(function(s) {
-      var icon = L.divIcon({
-        className: 'custom-div-icon',
-        html: '<div class="stop-icon">' + s.order + '</div>',
-        iconSize: [28, 28],
-        iconAnchor: [14, 14]
-      });
-      L.marker([s.lat, s.lng], { icon: icon })
-        .bindPopup('<b>' + s.name + '</b><br>Stop #' + s.order)
-        .addTo(map);
-      bounds.push([s.lat, s.lng]);
-    });
-
-    // Render Polyline
-    if (polylineCoords.length > 1) {
-      L.polyline(polylineCoords, {
-        color: '#1A3C5E',
-        weight: 5,
-        opacity: 0.85,
-        lineJoin: 'round'
-      }).addTo(map);
-      polylineCoords.forEach(function(c) { bounds.push(c); });
-    } else if (stops.length > 1) {
-      var autoCoords = stops.map(function(s) { return [s.lat, s.lng]; });
-      L.polyline(autoCoords, {
-        color: '#1A3C5E',
-        weight: 5,
-        opacity: 0.85,
-        dashArray: '8, 8'
-      }).addTo(map);
+    function icon(cls, html, size) {
+      return L.divIcon({ className: '', html: '<div class="pin ' + cls + '">' + html + '</div>',
+        iconSize: [size, size], iconAnchor: [size / 2, size / 2] });
     }
 
-    // Render Driver
-    if (driverLoc && driverLoc.latitude && driverLoc.longitude) {
-      var driverIcon = L.divIcon({
-        className: 'custom-div-icon',
-        html: '<div class="driver-icon">🚌</div>',
-        iconSize: [36, 36],
-        iconAnchor: [18, 18]
-      });
-      L.marker([driverLoc.latitude, driverLoc.longitude], { icon: driverIcon, zIndexOffset: 1000 })
-        .bindPopup('<b>Driver Live Location</b>')
-        .addTo(map);
-      bounds.push([driverLoc.latitude, driverLoc.longitude]);
+    var stopsLayer = L.layerGroup().addTo(map);
+    var routeLine = null, driverMarker = null, studentMarker = null;
+    var lastShapeKey = null, animFrame = null;
+
+    // Glide the driver marker to its new position instead of jumping.
+    function moveDriver(to) {
+      if (!driverMarker) {
+        driverMarker = L.marker(to, { icon: icon('driver', '🚌', 36), zIndexOffset: 1000 })
+          .bindPopup('<b>Driver</b>').addTo(map);
+        return;
+      }
+      var from = driverMarker.getLatLng(), start = null, duration = 1000;
+      if (animFrame) cancelAnimationFrame(animFrame);
+      function step(t) {
+        if (!start) start = t;
+        var k = Math.min(1, (t - start) / duration);
+        driverMarker.setLatLng([from.lat + (to[0] - from.lat) * k, from.lng + (to[1] - from.lng) * k]);
+        if (k < 1) animFrame = requestAnimationFrame(step);
+      }
+      animFrame = requestAnimationFrame(step);
     }
 
-    // Render Student
-    if (studentLoc && studentLoc.latitude && studentLoc.longitude) {
-      var studentIcon = L.divIcon({
-        className: 'custom-div-icon',
-        html: '<div class="student-icon">🚶</div>',
-        iconSize: [30, 30],
-        iconAnchor: [15, 15]
-      });
-      L.marker([studentLoc.latitude, studentLoc.longitude], { icon: studentIcon, zIndexOffset: 900 })
-        .bindPopup('<b>Your Location</b>')
-        .addTo(map);
-      bounds.push([studentLoc.latitude, studentLoc.longitude]);
-    }
+    window.updateMap = function (d) {
+      // Stops + route: redraw only when they change.
+      var shapeKey = JSON.stringify([d.stops, d.route]);
+      var shapeChanged = shapeKey !== lastShapeKey;
+      if (shapeChanged) {
+        lastShapeKey = shapeKey;
+        stopsLayer.clearLayers();
+        d.stops.forEach(function (s) {
+          L.marker([s.lat, s.lng], { icon: icon('stop', s.order, 28) })
+            .bindPopup('<b>' + s.name + '</b><br>Stop #' + s.order).addTo(stopsLayer);
+        });
+        if (routeLine) { map.removeLayer(routeLine); routeLine = null; }
+        if (d.route.length > 1) {
+          routeLine = L.polyline(d.route, { color: '#1A3C5E', weight: 5, opacity: 0.85, lineJoin: 'round' }).addTo(map);
+        }
+      }
 
-    // Auto-fit bounds if we have points
-    if (bounds.length > 1) {
-      try {
-        map.fitBounds(bounds, { padding: [50, 50], maxZoom: 16 });
-      } catch (e) {}
-    }
+      if (d.driver) moveDriver(d.driver);
+      else if (driverMarker) { map.removeLayer(driverMarker); driverMarker = null; }
 
-    // Click handler for coordinate picking
-    map.on('click', function(e) {
+      if (d.student) {
+        if (studentMarker) studentMarker.setLatLng(d.student);
+        else studentMarker = L.marker(d.student, { icon: icon('student', '🚶', 30), zIndexOffset: 900 })
+          .bindPopup('<b>Your location</b>').addTo(map);
+      } else if (studentMarker) { map.removeLayer(studentMarker); studentMarker = null; }
+
+      if (d.followDriver && d.driver) {
+        map.panTo(d.driver, { animate: true });
+      } else if (shapeChanged) {
+        var pts = d.route.length > 1 ? d.route.slice() : d.stops.map(function (s) { return [s.lat, s.lng]; });
+        if (d.driver) pts.push(d.driver);
+        if (d.student) pts.push(d.student);
+        if (pts.length > 1) map.fitBounds(pts, { padding: [40, 40], maxZoom: 16 });
+        else if (pts.length === 1) map.setView(pts[0], map.getZoom());
+      }
+    };
+
+    map.on('click', function (e) {
       if (window.ReactNativeWebView) {
         window.ReactNativeWebView.postMessage(JSON.stringify({
-          type: 'click',
-          latitude: e.latlng.lat,
-          longitude: e.latlng.lng
+          type: 'click', latitude: e.latlng.lat, longitude: e.latlng.lng
         }));
       }
     });
   </script>
 </body>
-</html>
-    `;
-  }, [centerLat, centerLng, normalizedStops, polylineCoordinates, driverLocation, studentLocation]);
-
-  return (
-    <View style={[styles.container, style]}>
-      <WebView
-        ref={webViewRef}
-        originWhitelist={['*']}
-        source={{ html: htmlContent }}
-        style={styles.webView}
-        javaScriptEnabled={true}
-        domStorageEnabled={true}
-        onMessage={(event) => {
-          try {
-            const data = JSON.parse(event.nativeEvent.data);
-            if (data.type === 'click' && onMapClick) {
-              onMapClick(data.latitude, data.longitude);
-            }
-          } catch (e) {}
-        }}
-      />
-
-      {/* Development Controls Overlay */}
-      {showDevControls && __DEV__ && (
-        <View style={[styles.devControlsContainer, compact && styles.devControlsCompact]}>
-          <View style={styles.badgeRow}>
-            <View style={[styles.devBadge, compact && { paddingVertical: 2, paddingHorizontal: 6 }]}>
-              <Text style={[styles.devBadgeText, compact && { fontSize: 9 }]}>DEV Web Map</Text>
-            </View>
-
-            {onToggleNative && (
-              <TouchableOpacity
-                style={[styles.toggleButton, compact && { paddingVertical: 2, paddingHorizontal: 6 }]}
-                onPress={onToggleNative}
-                activeOpacity={0.8}
-              >
-                <MaterialCommunityIcons name="swap-horizontal" size={compact ? 12 : 14} color="#1A3C5E" />
-                <Text style={[styles.toggleButtonText, compact && { fontSize: 9 }]}>Native</Text>
-              </TouchableOpacity>
-            )}
-
-            {compact ? (
-              <TouchableOpacity
-                style={[styles.googleMapsButton, { paddingVertical: 3, paddingHorizontal: 6 }]}
-                onPress={handleOpenGoogleMaps}
-                activeOpacity={0.85}
-              >
-                <MaterialCommunityIcons name="google-maps" size={13} color="white" />
-                <Text style={[styles.googleMapsButtonText, { fontSize: 9 }]}>Maps</Text>
-              </TouchableOpacity>
-            ) : null}
-          </View>
-
-          {!compact && (
-            <TouchableOpacity
-              style={styles.googleMapsButton}
-              onPress={handleOpenGoogleMaps}
-              activeOpacity={0.85}
-            >
-              <MaterialCommunityIcons name="google-maps" size={16} color="white" />
-              <Text style={styles.googleMapsButtonText}>Open in Google Maps App</Text>
-            </TouchableOpacity>
-          )}
-        </View>
-      )}
-    </View>
-  );
-};
+</html>`;
+}
 
 const styles = StyleSheet.create({
   container: {
@@ -342,77 +270,32 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: 'transparent',
   },
-  devControlsContainer: {
+  navButton: {
     position: 'absolute',
-    top: Platform.OS === 'ios' ? 44 : 12,
+    top: 12,
     right: 12,
-    alignItems: 'flex-end',
-    gap: 6,
-    zIndex: 9999,
-  },
-  devControlsCompact: {
-    top: 8,
-    right: 8,
-  },
-  badgeRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-  },
-  devBadge: {
-    backgroundColor: 'rgba(26, 60, 94, 0.9)',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 6,
-    elevation: 3,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.2,
-    shadowRadius: 2,
-  },
-  devBadgeText: {
-    color: '#FFFFFF',
-    fontSize: 10,
-    fontWeight: 'bold',
-  },
-  toggleButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: '#1A3C5E',
-    gap: 4,
-    elevation: 3,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.2,
-    shadowRadius: 2,
-  },
-  toggleButtonText: {
-    color: '#1A3C5E',
-    fontSize: 10,
-    fontWeight: '600',
-  },
-  googleMapsButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#1A73E8',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
-    gap: 6,
+    backgroundColor: '#1A3C5E',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 20,
     elevation: 4,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.25,
     shadowRadius: 3,
   },
-  googleMapsButtonText: {
-    color: '#FFFFFF',
-    fontSize: 11,
+  navButtonCompact: {
+    top: 8,
+    right: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  navButtonText: {
+    color: 'white',
+    fontSize: 12,
     fontWeight: '600',
   },
 });

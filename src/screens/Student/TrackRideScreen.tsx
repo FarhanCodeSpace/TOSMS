@@ -10,8 +10,6 @@ import {
   Alert,
 } from "react-native";
 import { Text, Avatar, ActivityIndicator, Button } from "react-native-paper";
-import MapView, { Marker, Polyline, PROVIDER_GOOGLE } from "react-native-maps";
-import { MAP_PROVIDER, SHOULD_USE_DEV_WEB_MAP } from '@constants/maps';
 import { InteractiveWebMap } from '@components/common';
 import * as Location from "expo-location";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
@@ -55,16 +53,10 @@ export const TrackRideScreen: React.FC<TrackRideScreenProps> = ({
   const [studentLocation, setStudentLocation] =
     useState<Location.LocationObject | null>(null);
   const [loading, setLoading] = useState(true);
-  const [useDevWebMap, setUseDevWebMap] = useState(SHOULD_USE_DEV_WEB_MAP);
 
   // Animation Refs
   const pulseAnim = useRef(new Animated.Value(1)).current;
   const dotPulseAnim = useRef(new Animated.Value(1)).current;
-  const driverMarkerLat = useRef(new Animated.Value(0)).current;
-  const driverMarkerLng = useRef(new Animated.Value(0)).current;
-  const prevCoord = useRef<{ latitude: number; longitude: number } | null>(
-    null,
-  );
 
   // -- ON MOUNT: INITIAL FETCH --
   useEffect(() => {
@@ -194,31 +186,6 @@ export const TrackRideScreen: React.FC<TrackRideScreenProps> = ({
         if (snapshot.exists()) {
           const data = snapshot.data() as LiveLocation;
           setDriverLocation(data);
-
-          // Smooth animation for driver marker
-          if (prevCoord.current) {
-            driverMarkerLat.setValue(prevCoord.current.latitude);
-            driverMarkerLng.setValue(prevCoord.current.longitude);
-
-            Animated.timing(driverMarkerLat, {
-              toValue: data.latitude,
-              duration: 1000,
-              useNativeDriver: false,
-            }).start();
-
-            Animated.timing(driverMarkerLng, {
-              toValue: data.longitude,
-              duration: 1000,
-              useNativeDriver: false,
-            }).start();
-          } else {
-            driverMarkerLat.setValue(data.latitude);
-            driverMarkerLng.setValue(data.longitude);
-          }
-          prevCoord.current = {
-            latitude: data.latitude,
-            longitude: data.longitude,
-          };
         } else {
           setDriverLocation(null);
         }
@@ -376,8 +343,7 @@ export const TrackRideScreen: React.FC<TrackRideScreenProps> = ({
   // -- STATE 1 & 2: RENDER --
   return (
     <View style={styles.mapContainer}>
-      {useDevWebMap ? (
-        <InteractiveWebMap
+      <InteractiveWebMap
           initialRegion={getInitialRegion() || undefined}
           driverLocation={
             isActive && driverLocation
@@ -401,88 +367,9 @@ export const TrackRideScreen: React.FC<TrackRideScreenProps> = ({
           }
           polylineCoordinates={routeData?.stops?.map((s) => s.coordinates) || []}
           style={styles.map}
-          onToggleNative={() => setUseDevWebMap(false)}
+          
         />
-      ) : (
-        <MapView
-          provider={MAP_PROVIDER}
-          mapType="standard"
-          style={styles.map}
-          initialRegion={getInitialRegion() || {
-            latitude: 33.6844,
-            longitude: 73.0479,
-            latitudeDelta: 0.05,
-            longitudeDelta: 0.05,
-          }}
-          loadingEnabled={true}
-          loadingIndicatorColor={COLORS.primary}
-          loadingBackgroundColor="#FFFFFF"
-          showsCompass={true}
-        >
-          {/* Route Polyline (State 2) */}
-          {isActive &&
-            routeData &&
-            routeData.stops &&
-            routeData.stops.length > 0 && (
-              <Polyline
-                coordinates={routeData.stops.map((s) => s.coordinates)}
-                strokeColor={COLORS.primary}
-                strokeWidth={4}
-              />
-            )}
 
-          {/* Route Stops */}
-          {routeData?.stops?.map((stop, index) => (
-            <Marker
-              key={`stop-${index}`}
-              coordinate={stop.coordinates}
-              title={stop.stopName}
-            >
-              <View style={styles.stopMarker}>
-                <Text style={styles.stopText}>{index + 1}</Text>
-              </View>
-            </Marker>
-          ))}
-
-          {/* Driver Marker (State 2) */}
-          {isActive && driverLocation && (
-            <Marker.Animated
-              coordinate={{
-                latitude: driverMarkerLat as any,
-                longitude: driverMarkerLng as any,
-              }}
-            >
-              <View style={styles.driverMarker}>
-                <MaterialCommunityIcons name="bus" size={20} color="white" />
-              </View>
-            </Marker.Animated>
-          )}
-
-          {/* Student Location Marker (State 2) */}
-          {isActive && studentLocation && (
-            <Marker
-              coordinate={{
-                latitude: studentLocation.coords.latitude,
-                longitude: studentLocation.coords.longitude,
-              }}
-            >
-              <MaterialCommunityIcons name="circle" size={12} color="blue" />
-            </Marker>
-          )}
-        </MapView>
-      )}
-
-      {/* Floating dev switch back button when viewing native map in dev mode */}
-      {!useDevWebMap && __DEV__ && (
-        <TouchableOpacity
-          style={styles.devFloatingBtn}
-          onPress={() => setUseDevWebMap(true)}
-          activeOpacity={0.8}
-        >
-          <MaterialCommunityIcons name="web" size={14} color="#1A3C5E" />
-          <Text style={styles.devFloatingBtnText}>Switch to Web Map (Dev)</Text>
-        </TouchableOpacity>
-      )}
 
       {/* -- STATE 1: WAITING BANNER -- */}
       {isWaiting && !isCompleted && (

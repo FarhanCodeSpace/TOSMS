@@ -18,8 +18,6 @@ import {
   useTheme,
 } from "react-native-paper";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
-import MapView, { Marker, MarkerDragStartEndEvent, PROVIDER_GOOGLE } from "react-native-maps";
-import { MAP_PROVIDER, SHOULD_USE_DEV_WEB_MAP } from '@constants/maps';
 import { InteractiveWebMap } from '@components/common';
 import * as Location from "expo-location";
 import DateTimePicker, {
@@ -52,7 +50,6 @@ const CreateRideScreen: React.FC<CreateRideScreenProps> = ({ navigation }) => {
   const { currentUser } = useAuth();
   const [step, setStep] = useState(1);
   const [isLoading, setIsLoading] = useState(false);
-  const [useDevWebMap, setUseDevWebMap] = useState(SHOULD_USE_DEV_WEB_MAP);
   const [assignedRouteId, setAssignedRouteId] = useState(
     currentUser?.routeId || "",
   );
@@ -274,8 +271,7 @@ const CreateRideScreen: React.FC<CreateRideScreenProps> = ({ navigation }) => {
         style={styles.input}
       />
       <View style={styles.mapWrapper}>
-        {useDevWebMap ? (
-          <InteractiveWebMap
+        <InteractiveWebMap
             compact={true}
             initialRegion={{
               ...startLoc,
@@ -292,43 +288,8 @@ const CreateRideScreen: React.FC<CreateRideScreenProps> = ({ navigation }) => {
             ]}
             onMapClick={(lat, lng) => handleReverseGeocode(lat, lng, "start")}
             style={styles.map}
-            onToggleNative={() => setUseDevWebMap(false)}
+            
           />
-        ) : (
-          <MapView
-            provider={MAP_PROVIDER}
-            mapType="standard"
-            style={styles.map}
-            initialRegion={{
-              ...startLoc,
-              latitudeDelta: 0.05,
-              longitudeDelta: 0.05,
-            }}
-            loadingEnabled={true}
-            loadingIndicatorColor={COLORS.primary}
-            loadingBackgroundColor="#FFFFFF"
-            scrollEnabled={true}
-            onPress={(e) =>
-              handleReverseGeocode(
-                e.nativeEvent.coordinate.latitude,
-                e.nativeEvent.coordinate.longitude,
-                "start",
-              )
-            }
-          >
-            <Marker
-              coordinate={startLoc}
-              draggable
-              onDragEnd={(e) =>
-                handleReverseGeocode(
-                  e.nativeEvent.coordinate.latitude,
-                  e.nativeEvent.coordinate.longitude,
-                  "start",
-                )
-              }
-            />
-          </MapView>
-        )}
       </View>
 
       <Text style={styles.label}>End Location</Text>
@@ -340,8 +301,7 @@ const CreateRideScreen: React.FC<CreateRideScreenProps> = ({ navigation }) => {
         style={styles.input}
       />
       <View style={styles.mapWrapper}>
-        {useDevWebMap ? (
-          <InteractiveWebMap
+        <InteractiveWebMap
             compact={true}
             initialRegion={{ ...endLoc, latitudeDelta: 0.05, longitudeDelta: 0.05 }}
             stops={[
@@ -354,39 +314,8 @@ const CreateRideScreen: React.FC<CreateRideScreenProps> = ({ navigation }) => {
             ]}
             onMapClick={(lat, lng) => handleReverseGeocode(lat, lng, "end")}
             style={styles.map}
-            onToggleNative={() => setUseDevWebMap(false)}
+            
           />
-        ) : (
-          <MapView
-            provider={MAP_PROVIDER}
-            mapType="standard"
-            style={styles.map}
-            initialRegion={{ ...endLoc, latitudeDelta: 0.05, longitudeDelta: 0.05 }}
-            loadingEnabled={true}
-            loadingIndicatorColor={COLORS.primary}
-            loadingBackgroundColor="#FFFFFF"
-            scrollEnabled={true}
-            onPress={(e) =>
-              handleReverseGeocode(
-                e.nativeEvent.coordinate.latitude,
-                e.nativeEvent.coordinate.longitude,
-                "end",
-              )
-            }
-          >
-            <Marker
-              coordinate={endLoc}
-              draggable
-              onDragEnd={(e) =>
-                handleReverseGeocode(
-                  e.nativeEvent.coordinate.latitude,
-                  e.nativeEvent.coordinate.longitude,
-                  "end",
-                )
-              }
-            />
-          </MapView>
-        )}
       </View>
 
       <Text style={styles.label}>Route Stops</Text>

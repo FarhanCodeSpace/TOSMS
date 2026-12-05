@@ -19,6 +19,8 @@ export interface VehicleTrackerFirestorePayload {
   driverId: string;
   rideId: string;
   location: VehicleLocation;
+  latitude: number;
+  longitude: number;
   heading: number;
   speed: number; // km/h
   updatedAt: ReturnType<typeof serverTimestamp>;
@@ -123,6 +125,9 @@ export function useVehicleTracker({
           latitude: coords.latitude,
           longitude: coords.longitude,
         },
+        // Flat copies: student app reads these, admin reads `location`.
+        latitude: coords.latitude,
+        longitude: coords.longitude,
         heading: headingDeg,
         speed: Math.round(speedInKmh * 10) / 10, // 1 decimal place
         updatedAt: serverTimestamp(),

@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import { View, StyleSheet, ScrollView, Alert, TouchableOpacity } from 'react-native';
 import { Text } from 'react-native-paper';
-import MapView, { Marker, Polyline, UrlTile, PROVIDER_GOOGLE } from 'react-native-maps';
+import { InteractiveWebMap } from '@components/common';
 import * as Location from 'expo-location';
 import { useKeepAwake } from 'expo-keep-awake';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
@@ -32,7 +32,6 @@ export const ActiveRideScreen: React.FC<any> = ({ route, navigation }) => {
   const [todayAvailableCount, setTodayAvailableCount] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
 
-  const mapRef = useRef<MapView | null>(null);
 
   // ── Keep screen awake while a ride is active ──────────────────────────
   useKeepAwake();
@@ -392,58 +391,22 @@ export const ActiveRideScreen: React.FC<any> = ({ route, navigation }) => {
 
   return (
     <View style={styles.mapContainer}>
-      <MapView
-        ref={mapRef}
-        provider={PROVIDER_GOOGLE}
-        mapType="standard"
+      <InteractiveWebMap
         style={styles.map}
-        initialRegion={{
-          latitude: 33.6844, // Default Fallback (Islamabad/Target location)
-          longitude: 73.0479,
-          latitudeDelta: 0.05,
-          longitudeDelta: 0.05,
-        }}
-        region={getMapRegion()}
-      >
-        <UrlTile maximumZ={19} urlTemplate="https://a.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png" />
-        {/* Driver Marker — Custom bus icon */}
-        {driverLocation && (
-          <Marker
-            coordinate={{ latitude: driverLocation.latitude, longitude: driverLocation.longitude }}
-            title="Driver"
-          >
-            <View style={styles.driverMarkerContainer}>
-              <MaterialCommunityIcons name="bus" size={20} color="white" />
-            </View>
-          </Marker>
-        )}
-
-        {/* Stop Markers — Numbered circles */}
-        {stops
+        initialRegion={getMapRegion()}
+        driverLocation={
+          driverLocation
+            ? { latitude: driverLocation.latitude, longitude: driverLocation.longitude }
+            : null
+        }
+        stops={stops
           .filter((s: any) => s.coordinates)
           .sort((a: any, b: any) => a.order - b.order)
-          .map((stop: any, i: number) => (
-            <Marker
-              key={i}
-              coordinate={{ latitude: stop.coordinates.latitude, longitude: stop.coordinates.longitude }}
-              title={stop.stopName}
-            >
-              <View style={styles.stopMarker}>
-                <Text style={styles.stopMarkerText}>{i + 1}</Text>
-              </View>
-            </Marker>
-          ))
-        }
-
-        {/* Polyline through stops */}
-        {stopCoordinates.length > 1 && (
-          <Polyline
-            coordinates={stopCoordinates}
-            strokeColor={COLORS.primary}
-            strokeWidth={4}
-          />
-        )}
-      </MapView>
+          .map((s: any, i: number) => ({ coordinates: s.coordinates, stopName: s.stopName, order: i + 1 }))}
+        polylineCoordinates={stopCoordinates}
+        followDriver
+        showNavigateButton
+      />
 
       {/* Bottom Panel */}
       <View style={styles.bottomPanel}>

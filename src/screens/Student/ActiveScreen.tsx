@@ -2,8 +2,6 @@ import React, { useState, useEffect, useCallback, useRef } from "react";
 import { View, StyleSheet, TouchableOpacity, Linking, Animated, Easing } from "react-native";
 import { Text, Avatar } from "react-native-paper";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
-import MapView, { Marker, Polyline, PROVIDER_GOOGLE } from "react-native-maps";
-import { MAP_PROVIDER, SHOULD_USE_DEV_WEB_MAP } from '@constants/maps';
 import { InteractiveWebMap } from '@components/common';
 import * as Location from "expo-location";
 import { db } from "@config/firebase";
@@ -36,12 +34,8 @@ const ActiveScreen: React.FC = () => {
   const [driverLocation, setDriverLocation] = useState<any>(null);
   const [routeData, setRouteData] = useState<any>(null);
   const [studentLocation, setStudentLocation] = useState<Location.LocationObject | null>(null);
-  const [useDevWebMap, setUseDevWebMap] = useState(SHOULD_USE_DEV_WEB_MAP);
 
   const pulseAnim = useRef(new Animated.Value(1)).current;
-  const driverMarkerLat = useRef(new Animated.Value(0)).current;
-  const driverMarkerLng = useRef(new Animated.Value(0)).current;
-  const prevCoord = useRef<{ latitude: number; longitude: number } | null>(null);
 
   useFocusEffect(
     useCallback(() => {
@@ -158,30 +152,6 @@ const ActiveScreen: React.FC = () => {
           if (snapshot.exists()) {
             const data = snapshot.data();
             setDriverLocation(data);
-            
-            if (prevCoord.current && data.latitude && data.longitude) {
-              driverMarkerLat.setValue(prevCoord.current.latitude);
-              driverMarkerLng.setValue(prevCoord.current.longitude);
-
-              Animated.timing(driverMarkerLat, {
-                toValue: data.latitude,
-                duration: 1000,
-                useNativeDriver: false,
-              }).start();
-
-              Animated.timing(driverMarkerLng, {
-                toValue: data.longitude,
-                duration: 1000,
-                useNativeDriver: false,
-              }).start();
-            } else if (data.latitude && data.longitude) {
-              driverMarkerLat.setValue(data.latitude);
-              driverMarkerLng.setValue(data.longitude);
-            }
-            prevCoord.current = {
-              latitude: data.latitude,
-              longitude: data.longitude,
-            };
           } else {
             setDriverLocation(null);
           }
@@ -272,8 +242,7 @@ const ActiveScreen: React.FC = () => {
 
   return (
     <View style={styles.mapContainer}>
-      {useDevWebMap ? (
-        <InteractiveWebMap
+      <InteractiveWebMap
           initialRegion={getInitialRegion()}
           driverLocation={
             driverLocation?.latitude && driverLocation?.longitude
@@ -295,83 +264,9 @@ const ActiveScreen: React.FC = () => {
           }))}
           polylineCoordinates={stops.map((s: any) => s.coordinates).filter(Boolean)}
           style={styles.map}
-          onToggleNative={() => setUseDevWebMap(false)}
+          
         />
-      ) : (
-        <MapView
-          provider={MAP_PROVIDER}
-          mapType="standard"
-          style={styles.map}
-          initialRegion={getInitialRegion()}
-          loadingEnabled={true}
-          loadingIndicatorColor={COLORS.primary}
-          loadingBackgroundColor="#FFFFFF"
-          showsCompass={true}
-        >
-          {/* Route Polyline */}
-          {stops.length > 0 && (
-            <Polyline
-              coordinates={stops.map((s: any) => s.coordinates).filter(Boolean)}
-              strokeColor={COLORS.primary}
-              strokeWidth={4}
-            />
-          )}
 
-          {/* Route Stops */}
-          {stops.map((stop: any, index: number) => {
-            if (!stop.coordinates) return null;
-            return (
-              <Marker
-                key={`stop-${index}`}
-                coordinate={stop.coordinates}
-                title={stop.stopName}
-              >
-                <View style={styles.stopMarker}>
-                  <Text style={styles.stopText}>{index + 1}</Text>
-                </View>
-              </Marker>
-            );
-          })}
-
-          {/* Driver Marker */}
-          {driverLocation?.latitude && driverLocation?.longitude && (
-            <Marker.Animated
-              coordinate={{
-                latitude: driverMarkerLat as any,
-                longitude: driverMarkerLng as any,
-              }}
-            >
-              <View style={styles.driverMarker}>
-                <MaterialCommunityIcons name="bus" size={20} color="white" />
-              </View>
-            </Marker.Animated>
-          )}
-
-          {/* Student Location Marker */}
-          {studentLocation?.coords && (
-            <Marker
-              coordinate={{
-                latitude: studentLocation.coords.latitude,
-                longitude: studentLocation.coords.longitude,
-              }}
-            >
-              <MaterialCommunityIcons name="circle" size={12} color="blue" />
-            </Marker>
-          )}
-        </MapView>
-      )}
-
-      {/* Floating dev switch back button when viewing native map in dev mode */}
-      {!useDevWebMap && __DEV__ && (
-        <TouchableOpacity
-          style={styles.devFloatingBtn}
-          onPress={() => setUseDevWebMap(true)}
-          activeOpacity={0.8}
-        >
-          <MaterialCommunityIcons name="web" size={14} color="#1A3C5E" />
-          <Text style={styles.devFloatingBtnText}>Switch to Web Map (Dev)</Text>
-        </TouchableOpacity>
-      )}
 
       {/* Info Card Redesign (Bottom Sheet) */}
       <View style={styles.infoCard}>

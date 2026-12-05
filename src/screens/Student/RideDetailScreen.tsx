@@ -8,8 +8,6 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { Text, Button } from 'react-native-paper';
-import MapView, { Marker, Polyline, PROVIDER_GOOGLE } from 'react-native-maps';
-import { MAP_PROVIDER, SHOULD_USE_DEV_WEB_MAP } from '@constants/maps';
 import { InteractiveWebMap } from '@components/common';
 import { db } from '@config/firebase';
 import { COLLECTIONS } from '@config/firebaseCollections';
@@ -60,7 +58,6 @@ export const RideDetailScreen: React.FC<RideDetailScreenProps> = ({ route, navig
   const { rideId } = route.params;
   const [ride, setRide] = useState<RideData | null>(null);
   const [loading, setLoading] = useState(true);
-  const [useDevWebMap, setUseDevWebMap] = useState(SHOULD_USE_DEV_WEB_MAP);
 
   useEffect(() => {
     const fetchRide = async () => {
@@ -110,8 +107,7 @@ export const RideDetailScreen: React.FC<RideDetailScreenProps> = ({ route, navig
     <View style={styles.container}>
       <ScrollView style={styles.scroll} contentContainerStyle={{ paddingBottom: 100 }}>
         {/* Map */}
-        {useDevWebMap ? (
-          <View style={styles.map}>
+        <View style={styles.map}>
             <InteractiveWebMap
               compact={true}
               initialRegion={{
@@ -126,40 +122,9 @@ export const RideDetailScreen: React.FC<RideDetailScreenProps> = ({ route, navig
               ]}
               polylineCoordinates={allMapCoords}
               style={{ flex: 1 }}
-              onToggleNative={() => setUseDevWebMap(false)}
+              
             />
           </View>
-        ) : (
-          <View style={{ position: 'relative' }}>
-            <MapView
-              provider={MAP_PROVIDER}
-              mapType="standard"
-              style={styles.map}
-              initialRegion={{
-                latitude: (startLat + endLat) / 2,
-                longitude: (startLng + endLng) / 2,
-                latitudeDelta: Math.abs(startLat - endLat) * 2 + 0.05,
-                longitudeDelta: Math.abs(startLng - endLng) * 2 + 0.05,
-              }}
-              loadingEnabled={true}
-              loadingIndicatorColor={COLORS.primary}
-              loadingBackgroundColor="#FFFFFF"
-            >
-              <Marker coordinate={{ latitude: startLat, longitude: startLng }} pinColor="green" title="Start" description={ride.startLocation?.name} />
-              <Marker coordinate={{ latitude: endLat, longitude: endLng }} pinColor="red" title="End" description={ride.endLocation?.name} />
-              <Polyline coordinates={allMapCoords} strokeColor={COLORS.primary} strokeWidth={4} />
-            </MapView>
-            {__DEV__ && (
-              <TouchableOpacity
-                style={styles.devCardToggleBtn}
-                onPress={() => setUseDevWebMap(true)}
-                activeOpacity={0.8}
-              >
-                <Text style={styles.devCardToggleBtnText}>🌐 Web Map</Text>
-              </TouchableOpacity>
-            )}
-          </View>
-        )}
 
         {/* Route Title */}
         <View style={styles.section}>

@@ -2,7 +2,7 @@ import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { doc, setDoc, serverTimestamp } from 'firebase/firestore';
-import { db } from '@config/firebase';
+import { auth, db } from '@config/firebase';
 import { COLLECTIONS } from '@config/firebaseCollections';
 
 /**
@@ -36,6 +36,16 @@ TaskManager.defineTask<{ locations: Location.LocationObject[] }>(
     }
     const { rideId, driverId } = JSON.parse(raw) as TrackingSession;
 
+    // The service outlives screens and sign-outs. If the driver who started
+    // it is no longer the signed-in user (logged out, or switched to another
+    // account on this phone), every write would be denied — stop instead.
+    // authStateReady: in a headless relaunch, auth restores asynchronously.
+    await auth.authStateReady();
+    if (auth.currentUser?.uid !== driverId) {
+      await stopBackgroundTracking().catch(() => {});
+      return;
+    }
+
     // Batched updates arrive oldest → newest; only the latest matters.
     const { coords } = data.locations[data.locations.length - 1];
     try {
@@ -55,6 +65,13 @@ TaskManager.defineTask<{ locations: Location.LocationObject[] }>(
         { merge: true },
       );
     } catch (e) {
+      // Not allowed (e.g. role changed, ride belongs to another driver):
+      // retrying every few seconds can't succeed, so stop the service.
+      if ((e as { code?: string })?.code === 'permission-denied') {
+        if (__DEV__) console.warn('[backgroundLocation] permission denied — stopping tracking');
+        await stopBackgroundTracking().catch(() => {});
+        return;
+      }
       // Network drops are normal on the road; next fix catches up.
       if (__DEV__) console.warn('[backgroundLocation] write failed (non-fatal):', e);
     }

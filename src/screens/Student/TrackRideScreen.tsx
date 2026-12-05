@@ -10,7 +10,9 @@ import {
   Alert,
 } from "react-native";
 import { Text, Avatar, ActivityIndicator, Button } from "react-native-paper";
-import MapView, { Marker, Polyline, UrlTile, PROVIDER_GOOGLE } from "react-native-maps";
+import MapView, { Marker, Polyline, PROVIDER_GOOGLE } from "react-native-maps";
+import { MAP_PROVIDER, SHOULD_USE_DEV_WEB_MAP } from '@constants/maps';
+import { InteractiveWebMap } from '@components/common';
 import * as Location from "expo-location";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -53,6 +55,7 @@ export const TrackRideScreen: React.FC<TrackRideScreenProps> = ({
   const [studentLocation, setStudentLocation] =
     useState<Location.LocationObject | null>(null);
   const [loading, setLoading] = useState(true);
+  const [useDevWebMap, setUseDevWebMap] = useState(SHOULD_USE_DEV_WEB_MAP);
 
   // Animation Refs
   const pulseAnim = useRef(new Animated.Value(1)).current;
@@ -373,69 +376,113 @@ export const TrackRideScreen: React.FC<TrackRideScreenProps> = ({
   // -- STATE 1 & 2: RENDER --
   return (
     <View style={styles.mapContainer}>
-      <MapView
-        provider={PROVIDER_GOOGLE}
-        mapType="standard"
-        style={styles.map}
-        initialRegion={getInitialRegion() || {
-          latitude: 33.6844,
-          longitude: 73.0479,
-          latitudeDelta: 0.05,
-          longitudeDelta: 0.05,
-        }}
-      >
-        <UrlTile maximumZ={19} urlTemplate="https://a.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png" />
-        {/* Route Polyline (State 2) */}
-        {isActive &&
-          routeData &&
-          routeData.stops &&
-          routeData.stops.length > 0 && (
-            <Polyline
-              coordinates={routeData.stops.map((s) => s.coordinates)}
-              strokeColor={COLORS.primary}
-              strokeWidth={4}
-            />
+      {useDevWebMap ? (
+        <InteractiveWebMap
+          initialRegion={getInitialRegion() || undefined}
+          driverLocation={
+            isActive && driverLocation
+              ? { latitude: driverLocation.latitude, longitude: driverLocation.longitude }
+              : null
+          }
+          studentLocation={
+            isActive && studentLocation?.coords
+              ? {
+                  latitude: studentLocation.coords.latitude,
+                  longitude: studentLocation.coords.longitude,
+                }
+              : null
+          }
+          stops={
+            routeData?.stops?.map((s, index) => ({
+              coordinates: s.coordinates,
+              stopName: s.stopName,
+              order: index + 1,
+            })) || []
+          }
+          polylineCoordinates={routeData?.stops?.map((s) => s.coordinates) || []}
+          style={styles.map}
+          onToggleNative={() => setUseDevWebMap(false)}
+        />
+      ) : (
+        <MapView
+          provider={MAP_PROVIDER}
+          mapType="standard"
+          style={styles.map}
+          initialRegion={getInitialRegion() || {
+            latitude: 33.6844,
+            longitude: 73.0479,
+            latitudeDelta: 0.05,
+            longitudeDelta: 0.05,
+          }}
+          loadingEnabled={true}
+          loadingIndicatorColor={COLORS.primary}
+          loadingBackgroundColor="#FFFFFF"
+          showsCompass={true}
+        >
+          {/* Route Polyline (State 2) */}
+          {isActive &&
+            routeData &&
+            routeData.stops &&
+            routeData.stops.length > 0 && (
+              <Polyline
+                coordinates={routeData.stops.map((s) => s.coordinates)}
+                strokeColor={COLORS.primary}
+                strokeWidth={4}
+              />
+            )}
+
+          {/* Route Stops */}
+          {routeData?.stops?.map((stop, index) => (
+            <Marker
+              key={`stop-${index}`}
+              coordinate={stop.coordinates}
+              title={stop.stopName}
+            >
+              <View style={styles.stopMarker}>
+                <Text style={styles.stopText}>{index + 1}</Text>
+              </View>
+            </Marker>
+          ))}
+
+          {/* Driver Marker (State 2) */}
+          {isActive && driverLocation && (
+            <Marker.Animated
+              coordinate={{
+                latitude: driverMarkerLat as any,
+                longitude: driverMarkerLng as any,
+              }}
+            >
+              <View style={styles.driverMarker}>
+                <MaterialCommunityIcons name="bus" size={20} color="white" />
+              </View>
+            </Marker.Animated>
           )}
 
-        {/* Route Stops */}
-        {routeData?.stops?.map((stop, index) => (
-          <Marker
-            key={`stop-${index}`}
-            coordinate={stop.coordinates}
-            title={stop.stopName}
-          >
-            <View style={styles.stopMarker}>
-              <Text style={styles.stopText}>{index + 1}</Text>
-            </View>
-          </Marker>
-        ))}
+          {/* Student Location Marker (State 2) */}
+          {isActive && studentLocation && (
+            <Marker
+              coordinate={{
+                latitude: studentLocation.coords.latitude,
+                longitude: studentLocation.coords.longitude,
+              }}
+            >
+              <MaterialCommunityIcons name="circle" size={12} color="blue" />
+            </Marker>
+          )}
+        </MapView>
+      )}
 
-        {/* Driver Marker (State 2) */}
-        {isActive && driverLocation && (
-          <Marker.Animated
-            coordinate={{
-              latitude: driverMarkerLat as any,
-              longitude: driverMarkerLng as any,
-            }}
-          >
-            <View style={styles.driverMarker}>
-              <MaterialCommunityIcons name="bus" size={20} color="white" />
-            </View>
-          </Marker.Animated>
-        )}
-
-        {/* Student Location Marker (State 2) */}
-        {isActive && studentLocation && (
-          <Marker
-            coordinate={{
-              latitude: studentLocation.coords.latitude,
-              longitude: studentLocation.coords.longitude,
-            }}
-          >
-            <MaterialCommunityIcons name="circle" size={12} color="blue" />
-          </Marker>
-        )}
-      </MapView>
+      {/* Floating dev switch back button when viewing native map in dev mode */}
+      {!useDevWebMap && __DEV__ && (
+        <TouchableOpacity
+          style={styles.devFloatingBtn}
+          onPress={() => setUseDevWebMap(true)}
+          activeOpacity={0.8}
+        >
+          <MaterialCommunityIcons name="web" size={14} color="#1A3C5E" />
+          <Text style={styles.devFloatingBtnText}>Switch to Web Map (Dev)</Text>
+        </TouchableOpacity>
+      )}
 
       {/* -- STATE 1: WAITING BANNER -- */}
       {isWaiting && !isCompleted && (
@@ -534,10 +581,11 @@ const styles = StyleSheet.create({
     flex: 1,
     width: '100%',
     height: '100%',
+    backgroundColor: '#FFFFFF',
   },
   centerContainer: { flex: 1, justifyContent: "center", alignItems: "center" },
   map: {
-    position: 'absolute', top: 0, left: 0, right: 0, bottom: 0,
+    ...StyleSheet.absoluteFillObject,
   },
   backButton: {
     position: "absolute",
@@ -695,6 +743,31 @@ const styles = StyleSheet.create({
   reviewBtn: { borderRadius: 12, borderColor: "white" },
   homeBtn: { borderRadius: 12 },
   btnContent: { paddingVertical: 14 },
+  devFloatingBtn: {
+    position: 'absolute',
+    top: 14,
+    right: 14,
+    backgroundColor: '#FFFFFF',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#1A3C5E',
+    elevation: 4,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.25,
+    shadowRadius: 3,
+    zIndex: 999,
+  },
+  devFloatingBtnText: {
+    color: '#1A3C5E',
+    fontSize: 11,
+    fontWeight: 'bold',
+  },
 });
 
 export default TrackRideScreen;

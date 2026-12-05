@@ -1,15 +1,17 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { View, StyleSheet, FlatList, Animated, TouchableOpacity } from 'react-native';
+import { View, StyleSheet, FlatList, TouchableOpacity } from 'react-native';
 import { Text, Searchbar } from 'react-native-paper';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { Swipeable, GestureHandlerRootView } from 'react-native-gesture-handler';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import ReanimatedSwipeable, { SwipeableMethods } from 'react-native-gesture-handler/ReanimatedSwipeable';
+import Reanimated, { SharedValue } from 'react-native-reanimated';
 import { db } from '@config/firebase';
 import { COLLECTIONS } from '@config/firebaseCollections';
 import { doc, getDoc, onSnapshot, updateDoc, setDoc, serverTimestamp, collection, query, where } from 'firebase/firestore';
 import { getAuth } from "firebase/auth";
 import { COLORS, SPACING } from '@constants/theme';
 import { getPakistanTodayString } from '@utils/dateHelpers';
-import { Route, User, Availability } from '@types';
+import { Route, User } from '@types';
 import { getRouteStops } from '@utils/routeStops';
 import LoadingSpinner from '@components/common/LoadingSpinner';
 import EmptyState from '@components/common/EmptyState';
@@ -34,7 +36,7 @@ export const PassengersScreen: React.FC<any> = ({ route, navigation }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [isLoading, setIsLoading] = useState(true);
 
-  const swipeableRefs = useRef<Record<string, Swipeable | null>>({});
+  const swipeableRefs = useRef<Record<string, SwipeableMethods | null>>({});
 
   const todayStr = getPakistanTodayString();
 
@@ -43,29 +45,43 @@ export const PassengersScreen: React.FC<any> = ({ route, navigation }) => {
 
     const fetchData = async () => {
       try {
+        if (!routeId) {
+          setIsLoading(false);
+          return;
+        }
+
         const routeRef = doc(db, COLLECTIONS.ROUTES, routeId);
         const routeSnap = await getDoc(routeRef);
-        if (!routeSnap.exists()) { setIsLoading(false); return; }
+        if (!routeSnap.exists()) {
+          setIsLoading(false);
+          return;
+        }
 
         const rd = routeSnap.data() as Route;
         setRouteData(rd);
-        
+
         if (rideId) {
           const rideRef = doc(db, COLLECTIONS.RIDES, rideId);
           const rideSnap = await getDoc(rideRef);
           if (rideSnap.exists()) {
             const fetchedRideData = rideSnap.data();
-            setRideData(fetchedRideData);
+            setRideData({ id: rideSnap.id, ...fetchedRideData });
             if (fetchedRideData.earlyRideRequestId) {
-               const erSnap = await getDoc(doc(db, COLLECTIONS.EARLY_RIDE_REQUESTS, fetchedRideData.earlyRideRequestId));
-               if (erSnap.exists()) {
-                  setEarlyRideData(erSnap.data());
-               }
+              const erSnap = await getDoc(
+                doc(db, COLLECTIONS.EARLY_RIDE_REQUESTS, fetchedRideData.earlyRideRequestId)
+              );
+              if (erSnap.exists()) {
+                setEarlyRideData(erSnap.data());
+              }
             }
           }
         }
+
         const studentIds = rd.studentIds || [];
-        if (studentIds.length === 0) { setIsLoading(false); return; }
+        if (studentIds.length === 0) {
+          setIsLoading(false);
+          return;
+        }
 
         const studentDocs = await Promise.all(
           studentIds.map((uid: string) => getDoc(doc(db, COLLECTIONS.USERS, uid)))
@@ -85,7 +101,6 @@ export const PassengersScreen: React.FC<any> = ({ route, navigation }) => {
           });
         setStudents(studentList);
 
-        // Set up listeners OUTSIDE async, pushed to unsubscribers array
         const auth = getAuth();
         studentIds.forEach((uid: string) => {
           const q = query(
@@ -117,11 +132,10 @@ export const PassengersScreen: React.FC<any> = ({ route, navigation }) => {
 
     fetchData();
 
-    // Cleanup runs correctly now
     return () => {
       unsubscribers.forEach(fn => fn());
     };
-  }, [routeId, todayStr]);
+  }, [routeId, rideId, todayStr]);
 
   const handleMarkBoarded = async (studentUid: string) => {
     try {
@@ -153,9 +167,6 @@ export const PassengersScreen: React.FC<any> = ({ route, navigation }) => {
     }
   };
 
-  const getInitials = (name: string) =>
-    name.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2);
-
   const getAvailabilityBadge = (status: string) => {
     switch (status) {
       case 'available':
@@ -174,7 +185,7 @@ export const PassengersScreen: React.FC<any> = ({ route, navigation }) => {
   const availableCount = students.filter(s =>
     availabilityMap[s.uid]?.isAvailable === true
   ).length;
-  
+
   const unavailableCount = students.filter(s =>
     availabilityMap[s.uid]?.isAvailable === false
   ).length;
@@ -184,29 +195,15 @@ export const PassengersScreen: React.FC<any> = ({ route, navigation }) => {
   ).length;
 
   const renderRightActions = (
-    progress: Animated.AnimatedInterpolation<number>,
-    dragX: Animated.AnimatedInterpolation<number>,
+    _progress: SharedValue<number>,
+    _drag: SharedValue<number>,
     uid: string
   ) => {
     if (availabilityMap[uid]?.boarded) return null;
 
-    const scale = progress.interpolate({
-      inputRange: [0, 1],
-      outputRange: [0.8, 1],
-      extrapolate: 'clamp',
-    });
-
-    const opacity = progress.interpolate({
-      inputRange: [0, 0.5, 1],
-      outputRange: [0, 0.8, 1],
-      extrapolate: 'clamp',
-    });
-
     return (
-      <Animated.View
+      <Reanimated.View
         style={{
-          opacity,
-          transform: [{ scale }],
           backgroundColor: '#16A34A',
           justifyContent: 'center',
           alignItems: 'center',
@@ -220,7 +217,7 @@ export const PassengersScreen: React.FC<any> = ({ route, navigation }) => {
         <Text style={{ color: 'white', fontSize: 11, fontWeight: '700', marginTop: 4 }}>
           Boarded
         </Text>
-      </Animated.View>
+      </Reanimated.View>
     );
   };
 
@@ -228,21 +225,18 @@ export const PassengersScreen: React.FC<any> = ({ route, navigation }) => {
     const isBoarded = availabilityMap[item.uid]?.boarded === true;
     const isAvailable = availabilityMap[item.uid]?.isAvailable === true;
     const isUnavailable = availabilityMap[item.uid]?.isAvailable === false;
-    
+
     let badge = getAvailabilityBadge('no-response');
     if (isAvailable) badge = getAvailabilityBadge('available');
     if (isUnavailable) badge = getAvailabilityBadge('unavailable');
 
     return (
-      <Swipeable
+      <ReanimatedSwipeable
         ref={(ref) => { swipeableRefs.current[item.uid] = ref; }}
         friction={2}
-        leftThreshold={80}
         rightThreshold={50}
         overshootRight={false}
-        overshootFriction={8}
-        useNativeAnimations={true}
-        renderRightActions={(prog, drag) => renderRightActions(prog as Animated.AnimatedInterpolation<number>, drag as Animated.AnimatedInterpolation<number>, item.uid)}
+        renderRightActions={(prog, drag) => renderRightActions(prog, drag, item.uid)}
         enabled={!isBoarded && isAvailable}
         onSwipeableOpen={(direction) => {
           if (direction === 'right') {
@@ -276,13 +270,14 @@ export const PassengersScreen: React.FC<any> = ({ route, navigation }) => {
             )}
           </View>
         </View>
-      </Swipeable>
+      </ReanimatedSwipeable>
     );
   };
 
-  const isEarlyRide = rideData?.isEarlyRide === true || 
-                      rideData?.source === 'earlyRideSharing' || 
-                      (rideData as any)?.rideType === 'early';
+  const isEarlyRide =
+    rideData?.isEarlyRide === true ||
+    rideData?.source === 'earlyRideSharing' ||
+    (rideData as any)?.rideType === 'early';
 
   console.log("[PassengersScreen] Ride ID:", rideData?.id, "| isEarly:", isEarlyRide, "| source:", rideData?.source);
 
@@ -291,27 +286,32 @@ export const PassengersScreen: React.FC<any> = ({ route, navigation }) => {
   let displayFemales = rideData?.femaleCount || 0;
 
   if (isEarlyRide) {
-     if (earlyRideData) {
-        displayTotal = earlyRideData.studentsJoined?.length || earlyRideData.boysCount + earlyRideData.girlsCount || 1;
-        displayMales = earlyRideData.boysCount || 0;
-        displayFemales = earlyRideData.girlsCount || 0;
-     } else if (displayTotal === 0) {
-        const studentsList = Array.isArray((rideData as any)?.studentsJoined) ? (rideData as any).studentsJoined : [];
+    if (earlyRideData) {
+      displayTotal =
+        earlyRideData.studentsJoined?.length ||
+        (earlyRideData.boysCount || 0) + (earlyRideData.girlsCount || 0) ||
+        1;
+      displayMales = earlyRideData.boysCount || 0;
+      displayFemales = earlyRideData.girlsCount || 0;
+    } else if (displayTotal === 0) {
+      const studentsList = Array.isArray((rideData as any)?.studentsJoined)
+        ? (rideData as any).studentsJoined
+        : [];
 
-        if (studentsList.length > 0) {
-           displayTotal = studentsList.length;
-           studentsList.forEach((student: any) => {
-              const gender = (student?.gender || '').toLowerCase();
-              if (gender === 'male') displayMales++;
-              if (gender === 'female') displayFemales++;
-           });
-        } else if ((rideData as any)?.requestedBy) {
-           displayTotal = 1;
-           const gender = ((rideData as any).requestedBy.gender || '').toLowerCase();
-           if (gender === 'male') displayMales = 1;
-           if (gender === 'female') displayFemales = 1;
-        }
-     }
+      if (studentsList.length > 0) {
+        displayTotal = studentsList.length;
+        studentsList.forEach((student: any) => {
+          const gender = (student?.gender || '').toLowerCase();
+          if (gender === 'male') displayMales++;
+          if (gender === 'female') displayFemales++;
+        });
+      } else if ((rideData as any)?.requestedBy) {
+        displayTotal = 1;
+        const gender = ((rideData as any).requestedBy.gender || '').toLowerCase();
+        if (gender === 'male') displayMales = 1;
+        if (gender === 'female') displayFemales = 1;
+      }
+    }
   }
 
   return (
@@ -349,18 +349,20 @@ export const PassengersScreen: React.FC<any> = ({ route, navigation }) => {
 
       {/* Early Ride Demographics Card */}
       {isEarlyRide && (
-        <View style={{
-          backgroundColor: '#ffffff',
-          borderRadius: 12,
-          padding: 16,
-          marginHorizontal: SPACING.md,
-          marginBottom: SPACING.md,
-          flexDirection: 'row',
-          justifyContent: 'space-around',
-          shadowColor: '#000',
-          shadowOpacity: 0.05,
-          elevation: 2
-        }}>
+        <View
+          style={{
+            backgroundColor: '#ffffff',
+            borderRadius: 12,
+            padding: 16,
+            marginHorizontal: SPACING.md,
+            marginBottom: SPACING.md,
+            flexDirection: 'row',
+            justifyContent: 'space-around',
+            shadowColor: '#000',
+            shadowOpacity: 0.05,
+            elevation: 2
+          }}
+        >
           <View style={{ alignItems: 'center' }}>
             <Text style={{ fontSize: 18, fontWeight: 'bold' }}>👥 {displayTotal}</Text>
             <Text style={{ fontSize: 12, color: 'gray' }}>Total</Text>
@@ -540,33 +542,6 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '600',
     color: 'white',
-  },
-  rightActionContainer: {
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: COLORS.success,
-    marginBottom: SPACING.sm,
-    borderRadius: 12,
-    width: 100,
-  },
-  boardedActionContent: {
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  actionText: {
-    color: 'white',
-    fontWeight: 'bold',
-    fontSize: 12,
-    marginTop: 4,
-  },
-  emptyContainer: {
-    padding: SPACING.xl,
-    alignItems: 'center',
-  },
-  emptyText: {
-    color: COLORS.textSecondary,
-    fontSize: 16,
-    marginTop: 8,
   },
 });
 

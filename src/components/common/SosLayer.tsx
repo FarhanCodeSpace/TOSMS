@@ -93,7 +93,8 @@ export const SosLayer: React.FC = () => {
                 routeIds,
               );
               Alert.alert('SOS sent', 'Your route and the admin have been alerted.');
-            } catch {
+            } catch (err: any) {
+              console.warn('SOS send failed:', err?.code, err?.message);
               Alert.alert('SOS failed', 'Could not send the alert. Check your internet and try again, or call for help directly.');
             } finally {
               setSending(false);

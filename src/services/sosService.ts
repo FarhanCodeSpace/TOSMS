@@ -96,6 +96,9 @@ export function subscribeActiveSos(
   return onSnapshot(
     q,
     (snap) => onChange(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<SosAlert, 'id'>) }))),
-    () => onChange([]),
+    (err) => {
+      console.warn('SOS subscribe failed:', err.code, err.message);
+      onChange([]);
+    },
   );
 }

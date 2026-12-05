@@ -1,3 +1,4 @@
+// @ts-ignore - expo-device types may not resolve in all environments
 import * as Device from "expo-device";
 import Constants from "expo-constants";
 import { Platform } from "react-native";
@@ -14,32 +15,52 @@ try {
 }
 
 /**
+ * Returns true if the app is running inside Expo Go.
+ * Works across SDK versions by checking multiple indicators.
+ */
+function isRunningInExpoGo(): boolean {
+  // executionEnvironment === 'storeClient' covers both Expo Go and dev-client.
+  // appOwnership === 'expo' is the legacy Expo Go marker (deprecated but still present).
+  if (
+    Constants.executionEnvironment === "storeClient" ||
+    (Constants as any).appOwnership === "expo"
+  ) {
+    return true;
+  }
+  // Fallback: check the manifest for the Expo Go host
+  try {
+    const manifest = (Constants as any).manifest || (Constants as any).expoGoConfig;
+    if (manifest?.hostUri?.includes("exp.host") || manifest?.packagerOpts) {
+      return true;
+    }
+  } catch (_) {}
+  return false;
+}
+
+/**
  * Helper to check if push notifications are supported in the current environment.
+ * Remote push notifications were removed from Expo Go on Android starting SDK 53.
  */
 export function arePushNotificationsSupported(): boolean {
   if (!Notifications) return false;
 
-  // Check if running in Expo Go on Android (SDK 53+ doesn't support remote notifications)
-  if (Platform.OS === "android") {
+  // Expo Go on Android does NOT support remote push notifications from SDK 53+
+  if (Platform.OS === "android" && isRunningInExpoGo()) {
+    return false;
+  }
+
+  // Verify the critical native functions actually exist (guards against undefined-is-not-a-function)
+  try {
     if (
-      Constants.executionEnvironment === "storeClient" || 
-      Constants.appOwnership === "expo"
+      typeof Notifications.getPermissionsAsync !== "function" ||
+      typeof Notifications.getExpoPushTokenAsync !== "function"
     ) {
       return false;
     }
-
-    // Double check if the native module is available
-    try {
-      // Accessing a method should be safe if we're just checking for its existence
-      // but in some cases, even the property access triggers the error.
-      // So we use a try-catch.
-      if (!Notifications.getPermissionsAsync) {
-        return false;
-      }
-    } catch (e) {
-      return false;
-    }
+  } catch (e) {
+    return false;
   }
+
   return true;
 }
 
@@ -121,14 +142,14 @@ export function setupNotificationListeners(
 
   // Listener for when a notification is received while the app is foregrounded
   const notificationListener = Notifications.addNotificationReceivedListener(
-    (notification) => {
+    (notification: any) => {
       setNotification(notification);
     },
   );
 
   // Listener for when a user interacts with a notification
   const responseListener =
-    Notifications.addNotificationResponseReceivedListener((response) => {
+    Notifications.addNotificationResponseReceivedListener((response: any) => {
       const data = response.notification.request.content.data;
       const type = data?.type;
 

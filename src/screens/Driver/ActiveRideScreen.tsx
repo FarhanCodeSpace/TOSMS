@@ -4,47 +4,19 @@ import { View, StyleSheet, ScrollView, Alert, TouchableOpacity } from 'react-nat
 import { Text } from 'react-native-paper';
 import MapView, { Marker, Polyline, UrlTile, PROVIDER_GOOGLE } from 'react-native-maps';
 import * as Location from 'expo-location';
-import * as TaskManager from 'expo-task-manager';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useKeepAwake } from 'expo-keep-awake';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { db } from '@config/firebase';
 import { COLLECTIONS } from '@config/firebaseCollections';
-import { doc, getDoc, updateDoc, setDoc, deleteDoc, serverTimestamp, collection, query, where, getDocs, onSnapshot, arrayUnion } from 'firebase/firestore';
+import { doc, getDoc, updateDoc, deleteDoc, collection, query, where, getDocs, onSnapshot, arrayUnion } from 'firebase/firestore';
 import { getAuth } from "firebase/auth";
 import { useAuth } from '@hooks/useAuth';
+import { useVehicleTracker } from '@hooks/useVehicleTracker';
 import { COLORS, SPACING } from '@constants/theme';
 import { Route, Ride } from '@types';
 import { getPakistanTodayString } from '@utils/dateHelpers';
 
-TaskManager.defineTask('BACKGROUND_LOCATION_TASK', async ({ data, error }: any) => {
-  if (error) {
-    console.error('Background location task error:', error);
-    return;
-  }
-  if (data) {
-    try {
-      const rideId = await AsyncStorage.getItem('active_ride_id');
-      const driverId = await AsyncStorage.getItem('active_driver_id');
-      
-      if (rideId && driverId) {
-        const { locations } = data;
-        const coords = locations[0].coords;
-        
-        await setDoc(doc(db, COLLECTIONS.LIVE_LOCATIONS, rideId), {
-          driverId,
-          rideId,
-          latitude: coords.latitude,
-          longitude: coords.longitude,
-          heading: coords.heading,
-          speed: coords.speed,
-          updatedAt: serverTimestamp()
-        }, { merge: true });
-      }
-    } catch (err) {
-      console.error('Error in background location task:', err);
-    }
-  }
-});
+
 
 export const ActiveRideScreen: React.FC<any> = ({ route, navigation }) => {
   const { rideId, routeId } = (route.params || {}) as { rideId: string; routeId: string };
@@ -54,13 +26,32 @@ export const ActiveRideScreen: React.FC<any> = ({ route, navigation }) => {
   const [rideData, setRideData] = useState<Ride | null>(((route.params || {}) as any).ride || null);
   const [routeData, setRouteData] = useState<Route | null>(null);
   const [earlyRideData, setEarlyRideData] = useState<any>(null);
-  const [driverLocation, setDriverLocation] = useState<Location.LocationObjectCoords | null>(null);
   const [reachedStops, setReachedStops] = useState<string[]>([]);
   const [todayAvailableCount, setTodayAvailableCount] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
 
-  const locationSubscriber = useRef<Location.LocationSubscription | null>(null);
   const mapRef = useRef<MapView | null>(null);
+
+  // ── Keep screen awake while a ride is active ──────────────────────────
+  useKeepAwake();
+
+  // ── Live GPS tracking via custom hook ─────────────────────────────────
+  const isRideActive = !!(rideId && currentUser?.uid && rideData?.status === 'active');
+
+  const {
+    currentLocation: trackerCoords,
+    speedKmh,
+    heading: trackerHeading,
+    isTracking,
+    error: trackerError,
+  } = useVehicleTracker({
+    rideId: rideId || rideData?.rideId || '',
+    driverId: currentUser?.uid || '',
+    isActive: isRideActive,
+  });
+
+  // Alias for backward-compatibility with the rest of this component.
+  const driverLocation = trackerCoords;
 
   useFocusEffect(
     useCallback(() => {
@@ -180,7 +171,7 @@ export const ActiveRideScreen: React.FC<any> = ({ route, navigation }) => {
         // Removed auto-activation of ride upon visiting the screen.
         // Ride will only become 'active' if explicitly started from DriverHomeScreen.
 
-        // 4. Real-time aboard count listener
+        // 3. Real-time aboard count listener
         const rdSnap = routeSnap.exists() ? routeSnap.data() : null;
         if (rdSnap) {
           const studentIds = rdSnap.studentIds || [];
@@ -214,70 +205,9 @@ export const ActiveRideScreen: React.FC<any> = ({ route, navigation }) => {
           availCleanupRef.current = () => availUnsubscribers.forEach(fn => fn());
         }
 
-        // 5. Request Location Permissions
-        let isLocationEnabled = await Location.hasServicesEnabledAsync();
-        
-        if (!isLocationEnabled) {
-          try {
-            // Trigger native dialog to enable GPS
-            await Location.enableNetworkProviderAsync();
-            isLocationEnabled = await Location.hasServicesEnabledAsync();
-          } catch (error) {
-            console.log("User denied enabling location services", error);
-          }
-        }
+        // Location tracking is now handled entirely by the useVehicleTracker hook.
+        // The hook manages permissions, watcher lifecycle, and Firestore writes.
 
-        if (!isLocationEnabled) {
-          Alert.alert('Location Required', 'Please turn on your device\'s location to track the ride.');
-          navigation.goBack();
-          return;
-        }
-
-        let { status: foregroundStatus } = await Location.getForegroundPermissionsAsync();
-        if (foregroundStatus !== 'granted') {
-          const { status } = await Location.requestForegroundPermissionsAsync();
-          foregroundStatus = status;
-        }
-
-        if (foregroundStatus !== 'granted') {
-          Alert.alert('Permission Denied', 'Location permission is required to track the ride. Please enable it in your phone settings.');
-          navigation.goBack();
-          return;
-        }
-
-        let { status: backgroundStatus } = await Location.getBackgroundPermissionsAsync();
-        if (backgroundStatus !== 'granted') {
-          await Location.requestBackgroundPermissionsAsync();
-        }
-
-        // 6. Start Location Watcher
-        if (currentUser?.uid && rideId) {
-          await AsyncStorage.setItem('active_ride_id', rideId);
-          await AsyncStorage.setItem('active_driver_id', currentUser.uid);
-        }
-
-        await Location.startLocationUpdatesAsync('BACKGROUND_LOCATION_TASK', {
-          accuracy: Location.Accuracy.High,
-          timeInterval: 3000,
-          distanceInterval: 5,
-          showsBackgroundLocationIndicator: true,
-          foregroundService: {
-            notificationTitle: "Tracking Active",
-            notificationBody: "Broadcasting location to students"
-          }
-        });
-
-        // Keep local watcher just for the map UI
-        locationSubscriber.current = await Location.watchPositionAsync(
-          {
-            accuracy: Location.Accuracy.High,
-            timeInterval: 3000,
-            distanceInterval: 5,
-          },
-          (location) => {
-            if (isMounted) setDriverLocation(location.coords);
-          }
-        );
       } catch {
         // silently handle initialization error
       }
@@ -287,10 +217,6 @@ export const ActiveRideScreen: React.FC<any> = ({ route, navigation }) => {
 
     return () => {
       isMounted = false;
-      if (locationSubscriber.current) {
-        locationSubscriber.current.remove();
-        locationSubscriber.current = null;
-      }
       if (availCleanupRef.current) {
         availCleanupRef.current();
       }
@@ -349,14 +275,8 @@ export const ActiveRideScreen: React.FC<any> = ({ route, navigation }) => {
           style: 'destructive',
           onPress: async () => {
             try {
-              // 1. Stop location watcher
-              if (locationSubscriber.current) {
-                locationSubscriber.current.remove();
-                locationSubscriber.current = null;
-              }
-              await Location.stopLocationUpdatesAsync('BACKGROUND_LOCATION_TASK');
-              await AsyncStorage.removeItem('active_ride_id');
-              await AsyncStorage.removeItem('active_driver_id');
+              // Location watcher is now cleaned up automatically by useVehicleTracker
+              // when ride status changes from 'active' → 'completed' (isActive becomes false).
 
               // Calculate final boarded count
               let finalBoardedCount = 0;
@@ -368,7 +288,7 @@ export const ActiveRideScreen: React.FC<any> = ({ route, navigation }) => {
                 finalBoardedCount = availDocs.filter((d: any) => d.exists() && d.data().boarded === true).length;
               }
 
-              // 2. Update ride status and save boardedCount
+              // 1. Update ride status and save boardedCount
               const currentRideId = rideId || rideData?.rideId;
               if (currentRideId) {
                 await updateDoc(doc(db, COLLECTIONS.RIDES, currentRideId), { 
@@ -376,10 +296,10 @@ export const ActiveRideScreen: React.FC<any> = ({ route, navigation }) => {
                   boardedCount: finalBoardedCount 
                 });
 
-                // 3. Delete live location
+                // 2. Delete live location
                 await deleteDoc(doc(db, COLLECTIONS.LIVE_LOCATIONS, currentRideId));
 
-                // 4. Navigate to summary
+                // 3. Navigate to summary
                 navigation.replace('RideSummary', { rideId: currentRideId });
               }
             } catch {

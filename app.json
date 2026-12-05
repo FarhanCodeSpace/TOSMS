@@ -39,7 +39,11 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "TOSMS needs location access to track your ride."
+          "locationWhenInUsePermission": "TOSMS needs location access to track your ride.",
+          "locationAlwaysAndWhenInUsePermission": "TOSMS shares the driver's live location with students during a ride, even when the app is closed or the phone is locked.",
+          "isAndroidBackgroundLocationEnabled": true,
+          "isAndroidForegroundServiceEnabled": true,
+          "isIosBackgroundLocationEnabled": true
         }
       ],
       [

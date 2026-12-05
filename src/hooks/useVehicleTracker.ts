@@ -3,6 +3,8 @@ import * as Location from 'expo-location';
 import { doc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { db } from '@config/firebase';
 import { COLLECTIONS } from '@config/firebaseCollections';
+import { isExpoGo } from '@constants/maps';
+import { startBackgroundTracking, stopBackgroundTracking } from '@services/backgroundLocation';
 
 // ─── Interfaces ──────────────────────────────────────────────────────────────
 
@@ -99,12 +101,16 @@ export function useVehicleTracker({
   const isActiveRef = useRef<boolean>(isActive);
   isActiveRef.current = isActive;
 
+  // True when the background task is streaming to Firestore, so the
+  // foreground watcher only feeds the UI (avoids double writes).
+  const backgroundActiveRef = useRef<boolean>(false);
+
   // ── Firestore Writer ─────────────────────────────────────────────────────
   const writeLocationToFirestore = useCallback(
     async (coords: Location.LocationObjectCoords) => {
       // Don't write if tracking was turned off between the callback scheduling
       // and execution (race-condition guard).
-      if (!isActiveRef.current) return;
+      if (!isActiveRef.current || backgroundActiveRef.current) return;
 
       const speedMs = coords.speed ?? 0;
       const speedInKmh = Math.max(0, speedMs * MPS_TO_KMH);
@@ -171,13 +177,27 @@ export function useVehicleTracker({
         return;
       }
 
-      // 3. Tear down any previous watcher (defensive).
+      // 3. Background tracking (dev/production builds only). If the user
+      //    denies "Allow all the time", fall back to foreground-only writes.
+      if (!isExpoGo) {
+        try {
+          backgroundActiveRef.current = await startBackgroundTracking({ rideId, driverId });
+          if (!backgroundActiveRef.current) {
+            setError('Background location denied — tracking stops when the app is closed. Allow "all the time" in settings.');
+          }
+        } catch (bgError) {
+          backgroundActiveRef.current = false;
+          if (__DEV__) console.warn('[useVehicleTracker] background start failed:', bgError);
+        }
+      }
+
+      // 4. Tear down any previous watcher (defensive).
       if (watcherRef.current) {
         watcherRef.current.remove();
         watcherRef.current = null;
       }
 
-      // 4. Start continuous watcher.
+      // 5. Start continuous watcher (UI updates; Firestore writes only if no background task).
       const subscription = await Location.watchPositionAsync(
         {
           accuracy: Location.Accuracy.BestForNavigation,
@@ -211,7 +231,7 @@ export function useVehicleTracker({
         console.error('[useVehicleTracker] startTracking error:', startError);
       }
     }
-  }, [writeLocationToFirestore]);
+  }, [writeLocationToFirestore, rideId, driverId]);
 
   // ── Effect: react to isActive changes ────────────────────────────────────
   useEffect(() => {
@@ -219,9 +239,13 @@ export function useVehicleTracker({
       startTracking();
     } else {
       stopTracking();
+      // Ride no longer active → stop the background service too.
+      backgroundActiveRef.current = false;
+      if (!isExpoGo) stopBackgroundTracking().catch(() => {});
     }
 
-    // Cleanup on unmount — absolutely critical to prevent memory leaks in Expo.
+    // Unmount only removes the UI watcher; the background task keeps
+    // running until the ride ends (isActive → false).
     return () => {
       stopTracking();
     };

@@ -1,5 +1,8 @@
 import { registerRootComponent } from 'expo';
 
+// Background location task must be defined at startup, before any render.
+import './src/services/backgroundLocation';
+
 import App from './App';
 
 // registerRootComponent calls AppRegistry.registerComponent('main', () => App);

@@ -12,6 +12,8 @@ import { doc, getDoc, updateDoc, deleteDoc, collection, query, where, getDocs, o
 import { getAuth } from "firebase/auth";
 import { useAuth } from '@hooks/useAuth';
 import { useVehicleTracker } from '@hooks/useVehicleTracker';
+import { stopBackgroundTracking } from '@services/backgroundLocation';
+import { isExpoGo } from '@constants/maps';
 import { COLORS, SPACING } from '@constants/theme';
 import { Route, Ride } from '@types';
 import { getPakistanTodayString } from '@utils/dateHelpers';
@@ -275,8 +277,9 @@ export const ActiveRideScreen: React.FC<any> = ({ route, navigation }) => {
           style: 'destructive',
           onPress: async () => {
             try {
-              // Location watcher is now cleaned up automatically by useVehicleTracker
-              // when ride status changes from 'active' → 'completed' (isActive becomes false).
+              // Stop the background location service first, otherwise a late
+              // fix can re-create liveLocations/{rideId} after we delete it below.
+              if (!isExpoGo) await stopBackgroundTracking().catch(() => {});
 
               // Calculate final boarded count
               let finalBoardedCount = 0;

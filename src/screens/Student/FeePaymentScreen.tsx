@@ -73,7 +73,7 @@ const FeePaymentScreen: React.FC<FeePaymentScreenProps> = ({ navigation }) => {
   // and the checkout page's "Return to TOSMS app" button does the job.
   useEffect(() => {
     if (submitting && paymentStatus?.paymentStatus === 'verified') {
-      WebBrowser.dismissBrowser().catch(() => {});
+      WebBrowser.dismissBrowser()?.catch(() => {});
     }
   }, [submitting, paymentStatus?.paymentStatus]);
 
